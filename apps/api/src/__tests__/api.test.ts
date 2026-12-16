@@ -47,6 +47,11 @@ describe('apps/api integration (Testcontainers + supertest)', () => {
       JWT_ACCESS_SECRET: 'test-access-secret-at-least-32-chars',
       JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-32-chars',
       WS_TICKET_SECRET: 'test-ws-ticket-secret-at-least-32-chars',
+      S3_ENDPOINT: 'http://localhost:9000',
+      S3_REGION: 'us-east-1',
+      S3_BUCKET: 'collabdocs-assets',
+      S3_ACCESS_KEY: 'minioadmin',
+      S3_SECRET_KEY: 'minioadmin',
     };
     pubsub = new MemoryPubSub();
     app = createApp({
@@ -342,5 +347,60 @@ describe('apps/api integration (Testcontainers + supertest)', () => {
     const otherUser = await registerUser('share-late@collabdocs.dev', 'Late User');
     const lateRedeem = await otherUser.agent.post(`/api/share-links/${token}/redeem`).set(CSRF);
     expect(lateRedeem.status).toBe(404);
+  });
+
+  it('validates MIME, size, and permissions on POST /api/uploads/presign and resolves asset URLs', async () => {
+    const owner = await registerUser('upload-owner@collabdocs.dev', 'Upload Owner');
+    const viewer = await registerUser('upload-viewer@collabdocs.dev', 'Upload Viewer');
+
+    const wsRes = await owner.agent.get('/api/workspaces');
+    const workspaceId = wsRes.body.workspaces[0].id as string;
+    const docRes = await owner.agent
+      .post('/api/docs')
+      .set(CSRF)
+      .send({ workspaceId, title: 'Upload Doc' });
+    const docId = docRes.body.document.id as string;
+
+    await owner.agent
+      .post(`/api/docs/${docId}/permissions`)
+      .set(CSRF)
+      .send({ userId: viewer.user.id, role: 'viewer' });
+
+    // Invalid MIME type rejected
+    const badMime = await owner.agent
+      .post('/api/uploads/presign')
+      .set(CSRF)
+      .send({ docId, mime: 'image/svg+xml', sizeBytes: 1024 });
+    expect(badMime.status).toBe(400);
+
+    // Over 5 MB rejected
+    const tooLarge = await owner.agent
+      .post('/api/uploads/presign')
+      .set(CSRF)
+      .send({ docId, mime: 'image/png', sizeBytes: 6 * 1024 * 1024 });
+    expect(tooLarge.status).toBe(400);
+
+    // Viewer cannot presign upload
+    const viewerPresign = await viewer.agent
+      .post('/api/uploads/presign')
+      .set(CSRF)
+      .send({ docId, mime: 'image/png', sizeBytes: 1024 });
+    expect(viewerPresign.status).toBe(403);
+
+    // Owner succeeds and gets presigned PUT URL
+    const okPresign = await owner.agent
+      .post('/api/uploads/presign')
+      .set(CSRF)
+      .send({ docId, mime: 'image/png', sizeBytes: 2048 });
+    expect(okPresign.status).toBe(201);
+    expect(okPresign.body.objectKey).toContain(`docs/${docId}/`);
+    expect(okPresign.body.uploadUrl).toContain('http://localhost:9000');
+
+    // Viewer can resolve the uploaded asset URL
+    const resolveRes = await viewer.agent.get(
+      `/api/uploads/resolve?docId=${docId}&key=${encodeURIComponent(okPresign.body.objectKey)}`,
+    );
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.url).toContain('http://localhost:9000');
   });
 });

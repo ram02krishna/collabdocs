@@ -63,3 +63,10 @@ All state-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` r
 | `GET`  | `/api/docs/:id/versions/:vid`         | Viewer   | Fetch version state (`stateBase64`) and `plainText` preview |
 | `POST` | `/api/docs/:id/versions`              | Editor   | Snapshot current document state as a named manual version   |
 | `POST` | `/api/docs/:id/versions/:vid/restore` | Editor   | Restore version forward onto live gateway room / document   |
+
+## Uploads (MinIO / S3)
+
+| Method | Path                   | Min Role | Description                                                        |
+| ------ | ---------------------- | -------- | ------------------------------------------------------------------ |
+| `POST` | `/api/uploads/presign` | Editor   | Validate MIME/size (<=5 MB), insert `assets`, return presigned PUT |
+| `GET`  | `/api/uploads/resolve` | Viewer   | Return short-lived presigned GET URL for a document `objectKey`    |
