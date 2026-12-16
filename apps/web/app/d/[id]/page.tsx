@@ -3,16 +3,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
+import { useAuth } from '@/components/AuthProvider';
+import { CollaborativeEditor } from '@/components/CollaborativeEditor';
 import { api, ApiClientError } from '@/lib/api';
 
-export default function DocumentPlaceholderPage() {
+export default function DocumentEditorPage() {
   const params = useParams<{ id: string }>();
   const docId = params.id;
+  const { user } = useAuth();
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['document', docId],
     queryFn: () => api.getDocument(docId),
-    enabled: Boolean(docId),
+    enabled: Boolean(docId && user),
   });
 
   return (
@@ -30,23 +33,24 @@ export default function DocumentPlaceholderPage() {
         ) : null
       }
     >
-      <div className="mx-auto max-w-3xl p-8">
-        {isLoading ? (
+      {isLoading ? (
+        <div className="mx-auto max-w-3xl p-8">
           <div className="h-40 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-900" />
-        ) : error ? (
+        </div>
+      ) : error ? (
+        <div className="mx-auto max-w-3xl p-8">
           <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
             {error instanceof ApiClientError ? error.message : 'Unable to load document'}
           </div>
-        ) : data ? (
-          <div className="space-y-4">
-            <h1 className="text-3xl font-bold tracking-tight">{data.document.title}</h1>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-              Editor placeholder for document <code>{data.document.id}</code>. Local-first TipTap +
-              Yjs editing arrives in Phase 4.
-            </div>
-          </div>
-        ) : null}
-      </div>
+        </div>
+      ) : data && user ? (
+        <CollaborativeEditor
+          docId={data.document.id}
+          title={data.document.title}
+          role={data.role}
+          user={{ id: user.id, name: user.name }}
+        />
+      ) : null}
     </AppShell>
   );
 }
