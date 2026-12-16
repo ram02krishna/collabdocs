@@ -136,9 +136,15 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
     devDependencies:
+      '@testcontainers/postgresql':
+        specifier: ^10.22.0
+        version: 10.28.0(bare-buffer@3.7.4)(supports-color@7.2.0)
       '@types/ws':
         specifier: ^8.5.14
         version: 8.18.2
+      testcontainers:
+        specifier: ^10.22.0
+        version: 10.28.0(bare-buffer@3.7.4)(supports-color@7.2.0)
       tsx:
         specifier: ^4.19.3
         version: 4.23.16
