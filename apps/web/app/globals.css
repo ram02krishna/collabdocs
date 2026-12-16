@@ -111,3 +111,8 @@ body {
   user-select: none;
   white-space: nowrap;
 }
+
+.collab-comment-highlight {
+  background-color: rgba(251, 191, 36, 0.3);
+  border-bottom: 2px solid rgb(245, 158, 11);
+}

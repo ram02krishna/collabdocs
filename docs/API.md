@@ -70,3 +70,11 @@ All state-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` r
 | ------ | ---------------------- | -------- | ------------------------------------------------------------------ |
 | `POST` | `/api/uploads/presign` | Editor   | Validate MIME/size (<=5 MB), insert `assets`, return presigned PUT |
 | `GET`  | `/api/uploads/resolve` | Viewer   | Return short-lived presigned GET URL for a document `objectKey`    |
+
+## Comments
+
+| Method | Path                                  | Min Role  | Description                                             |
+| ------ | ------------------------------------- | --------- | ------------------------------------------------------- |
+| `GET`  | `/api/docs/:id/comments`              | Viewer    | List anchored comments and replies                      |
+| `POST` | `/api/docs/:id/comments`              | Commenter | Create anchored comment or reply (`Y.RelativePosition`) |
+| `POST` | `/api/docs/:id/comments/:cid/resolve` | Commenter | Toggle comment thread resolved state                    |
