@@ -1,5 +1,7 @@
 import http from 'node:http';
+import type { Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import type { DocStore } from '@collabdocs/db';
 import { AppError, WS_CLOSE_CODE, type Logger } from '@collabdocs/shared';
 import { RoomManager, type RoomConnection } from './roomManager.js';
 import { verifyGatewayTicket } from './ticketAuth.js';
@@ -11,8 +13,12 @@ export interface GatewayServerOptions {
   wsTicketSecret: string;
   logger: Logger;
   ticketStore?: TicketStore;
+  docStore?: DocStore;
   roomGracePeriodMs?: number;
+  batchWindowMs?: number;
+  maxDocBytes?: number;
   heartbeatIntervalMs?: number;
+  persistQueueGauge?: Gauge<string>;
 }
 
 export interface GatewayServer {
@@ -28,7 +34,11 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   const ticketStore = options.ticketStore ?? new MemoryTicketStore();
   const roomManager = new RoomManager({
     logger,
+    docStore: options.docStore,
     roomGracePeriodMs: options.roomGracePeriodMs,
+    batchWindowMs: options.batchWindowMs,
+    maxDocBytes: options.maxDocBytes,
+    persistQueueGauge: options.persistQueueGauge,
   });
 
   const httpServer = http.createServer((req, res) => {
@@ -75,7 +85,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     const ticket = reqUrl.searchParams.get('ticket') ?? '';
 
     wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
-      // Buffer frames synchronously before async ticket verification so early step1/awareness frames are never lost.
+      // Buffer frames synchronously until ticket auth AND room state loading complete.
       const earlyFrames: Array<{ data: RawData; isBinary: boolean }> = [];
       let closedEarly = false;
       const onEarlyMessage = (data: RawData, isBinary: boolean) => {
@@ -123,6 +133,14 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           awarenessClientId: null,
         };
 
+        const room = await roomManager.addConnection(conn);
+        if (!room || closedEarly || ws.readyState !== ws.OPEN) {
+          if (room) {
+            roomManager.removeConnection(conn);
+          }
+          return;
+        }
+
         const dispatchBinaryFrame = (data: RawData, isBinary: boolean) => {
           if (!isBinary) return;
           const bytes =
@@ -138,7 +156,6 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
         ws.off('close', onEarlyClose);
 
         allConnections.add(conn);
-        roomManager.addConnection(conn);
 
         for (const frame of earlyFrames) {
           dispatchBinaryFrame(frame.data, frame.isBinary);
@@ -176,7 +193,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       }),
     close: async () => {
       clearInterval(heartbeatTimer);
-      roomManager.closeAll();
+      await roomManager.closeAll(WS_CLOSE_CODE.GOING_AWAY, 'Server shutting down');
       await new Promise<void>((resolve) => {
         wss.close(() => {
           httpServer.close(() => resolve());

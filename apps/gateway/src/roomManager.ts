@@ -1,5 +1,6 @@
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
+import { Gauge } from 'prom-client';
 import {
   Awareness,
   applyAwarenessUpdate,
@@ -9,6 +10,7 @@ import {
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import type { WebSocket } from 'ws';
+import type { DocStore } from '@collabdocs/db';
 import {
   WS_CLOSE_CODE,
   WS_MESSAGE_TYPE,
@@ -16,6 +18,11 @@ import {
   type Logger,
   type Role,
 } from '@collabdocs/shared';
+import { MemoryDocStore } from './docStore.js';
+import { PersistenceQueue } from './persistenceQueue.js';
+
+export const MAX_SINGLE_UPDATE_BYTES = 1024 * 1024; // 1 MB
+export const MAX_RECONSTRUCTED_DOC_BYTES = 20 * 1024 * 1024; // 20 MB
 
 export interface RoomConnection {
   ws: WebSocket;
@@ -31,6 +38,9 @@ export interface Room {
   doc: Y.Doc;
   awareness: Awareness;
   connections: Set<RoomConnection>;
+  persistence: PersistenceQueue;
+  ready: boolean;
+  readyPromise: Promise<void>;
   destroyTimer: NodeJS.Timeout | null;
   updateHandler: (update: Uint8Array, origin: unknown) => void;
   awarenessUpdateHandler: (
@@ -41,7 +51,11 @@ export interface Room {
 
 export interface RoomManagerOptions {
   logger: Logger;
+  docStore?: DocStore;
   roomGracePeriodMs?: number;
+  batchWindowMs?: number;
+  maxDocBytes?: number;
+  persistQueueGauge?: Gauge<string>;
 }
 
 function encodeSyncUpdateFrame(update: Uint8Array): Uint8Array {
@@ -58,9 +72,6 @@ function encodeAwarenessFrame(awareness: Awareness, clients: number[]): Uint8Arr
   return encoding.toUint8Array(encoder);
 }
 
-/**
- * Extracts client IDs carried inside a y-protocols awareness payload without mutating state.
- */
 export function extractAwarenessClientIds(update: Uint8Array): number[] | null {
   try {
     const decoder = decoding.createDecoder(update);
@@ -68,8 +79,8 @@ export function extractAwarenessClientIds(update: Uint8Array): number[] | null {
     const clientIds: number[] = [];
     for (let i = 0; i < count; i += 1) {
       const clientId = decoding.readVarUint(decoder);
-      decoding.readVarUint(decoder); // clock
-      decoding.readVarString(decoder); // JSON state
+      decoding.readVarUint(decoder);
+      decoding.readVarString(decoder);
       clientIds.push(clientId);
     }
     return clientIds;
@@ -81,15 +92,34 @@ export function extractAwarenessClientIds(update: Uint8Array): number[] | null {
 export class RoomManager {
   private readonly rooms = new Map<string, Room>();
   private readonly logger: Logger;
+  private readonly docStore: DocStore;
   private readonly roomGracePeriodMs: number;
+  private readonly batchWindowMs: number;
+  private readonly maxDocBytes: number;
+  private readonly persistQueueGauge: Gauge<string>;
+  private totalQueuedBytes = 0;
 
   constructor(options: RoomManagerOptions) {
     this.logger = options.logger;
+    this.docStore = options.docStore ?? new MemoryDocStore();
     this.roomGracePeriodMs = options.roomGracePeriodMs ?? 30_000;
+    this.batchWindowMs = options.batchWindowMs ?? 150;
+    this.maxDocBytes = options.maxDocBytes ?? MAX_RECONSTRUCTED_DOC_BYTES;
+    this.persistQueueGauge =
+      options.persistQueueGauge ??
+      new Gauge({
+        name: 'collabdocs_gateway_persist_queue_bytes',
+        help: 'Total queued CRDT update bytes awaiting Postgres flush',
+        registers: [],
+      });
   }
 
   getRoomCount(): number {
     return this.rooms.size;
+  }
+
+  getQueuedBytes(): number {
+    return this.totalQueuedBytes;
   }
 
   getRoom(docId: string): Room | undefined {
@@ -110,7 +140,39 @@ export class RoomManager {
     const awareness = new Awareness(doc);
     const connections = new Set<RoomConnection>();
 
+    const persistence = new PersistenceQueue({
+      docId,
+      docStore: this.docStore,
+      logger: this.logger,
+      batchWindowMs: this.batchWindowMs,
+      onQueuedBytesChange: (delta) => {
+        this.totalQueuedBytes = Math.max(0, this.totalQueuedBytes + delta);
+        this.persistQueueGauge.set(this.totalQueuedBytes);
+      },
+    });
+
     const updateHandler = (update: Uint8Array, origin: unknown) => {
+      if (origin === 'load') {
+        return;
+      }
+
+      // Guard reconstructed document size against runaway payloads.
+      if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
+        this.logger.warn({ docId }, 'Reconstructed document exceeded maxDocBytes; closing room');
+        for (const c of connections) {
+          c.ws.close(WS_CLOSE_CODE.MESSAGE_TOO_BIG, 'Document size limit exceeded');
+        }
+        return;
+      }
+
+      if (origin !== 'redis') {
+        const userId =
+          origin && typeof origin === 'object' && 'userId' in origin
+            ? String((origin as RoomConnection).userId)
+            : undefined;
+        persistence.enqueue(update, userId);
+      }
+
       const frame = encodeSyncUpdateFrame(update);
       for (const conn of connections) {
         if (conn === origin) continue;
@@ -143,18 +205,61 @@ export class RoomManager {
       doc,
       awareness,
       connections,
+      persistence,
+      ready: false,
+      readyPromise: Promise.resolve(),
       destroyTimer: null,
       updateHandler,
       awarenessUpdateHandler,
     };
 
+    room.readyPromise = (async () => {
+      const state = await this.docStore.load(docId);
+      if (state.snapshot) {
+        Y.applyUpdate(doc, state.snapshot, 'load');
+      }
+      for (const u of state.updates) {
+        Y.applyUpdate(doc, u, 'load');
+      }
+      if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
+        throw new Error('Reconstructed document exceeds maximum allowed size');
+      }
+      room.ready = true;
+    })().catch((err: unknown) => {
+      this.logger.error({ err, docId }, 'Failed to load document state for room');
+      doc.off('update', updateHandler);
+      awareness.off('update', awarenessUpdateHandler);
+      awareness.destroy();
+      doc.destroy();
+      this.rooms.delete(docId);
+      throw err;
+    });
+
     this.rooms.set(docId, room);
-    this.logger.info({ docId }, 'Created in-memory room');
+    this.logger.info({ docId }, 'Created room and loading persisted state');
     return room;
   }
 
-  addConnection(conn: RoomConnection): Room {
+  async addConnection(conn: RoomConnection): Promise<Room | null> {
     const room = this.getOrCreateRoom(conn.docId);
+
+    try {
+      await room.readyPromise;
+    } catch (err) {
+      const closeCode =
+        err instanceof Error && err.message.includes('maximum allowed size')
+          ? WS_CLOSE_CODE.MESSAGE_TOO_BIG
+          : WS_CLOSE_CODE.INTERNAL_ERROR;
+      if (conn.ws.readyState === conn.ws.OPEN || conn.ws.readyState === conn.ws.CONNECTING) {
+        conn.ws.close(closeCode, 'Failed to load document');
+      }
+      return null;
+    }
+
+    if (conn.ws.readyState !== conn.ws.OPEN) {
+      return null;
+    }
+
     room.connections.add(conn);
 
     // Send initial sync step1
@@ -174,7 +279,16 @@ export class RoomManager {
 
   handleMessage(conn: RoomConnection, rawData: Uint8Array): void {
     const room = this.rooms.get(conn.docId);
-    if (!room) return;
+    if (!room || !room.ready) return;
+
+    if (rawData.byteLength > MAX_SINGLE_UPDATE_BYTES) {
+      this.logger.warn(
+        { docId: conn.docId, userId: conn.userId, bytes: rawData.byteLength },
+        'Rejected message exceeding 1 MB limit',
+      );
+      conn.ws.close(WS_CLOSE_CODE.MESSAGE_TOO_BIG, 'Update exceeds 1 MB limit');
+      return;
+    }
 
     let decoder: decoding.Decoder;
     let messageType: number;
@@ -257,7 +371,6 @@ export class RoomManager {
       return;
     }
 
-    // Anti-spoofing: bind one clientId per connection and reject any update claiming another clientId.
     for (const clientId of clientIds) {
       const ownedByOther = Array.from(room.connections).some(
         (other) => other !== conn && other.awarenessClientId === clientId,
@@ -302,19 +415,21 @@ export class RoomManager {
     }
 
     if (room.connections.size === 0 && !room.destroyTimer) {
+      void room.persistence.flush();
       room.destroyTimer = setTimeout(() => {
-        this.destroyRoom(conn.docId);
+        void this.destroyRoom(conn.docId);
       }, this.roomGracePeriodMs);
     }
   }
 
-  destroyRoom(docId: string): void {
+  async destroyRoom(docId: string): Promise<void> {
     const room = this.rooms.get(docId);
     if (!room) return;
     if (room.destroyTimer) {
       clearTimeout(room.destroyTimer);
       room.destroyTimer = null;
     }
+    await room.persistence.dispose();
     room.doc.off('update', room.updateHandler);
     room.awareness.off('update', room.awarenessUpdateHandler);
     room.awareness.destroy();
@@ -323,12 +438,21 @@ export class RoomManager {
     this.logger.info({ docId }, 'Destroyed idle room');
   }
 
-  closeAll(code: number = WS_CLOSE_CODE.GOING_AWAY, reason = 'Server shutting down'): void {
+  async flushAll(): Promise<void> {
+    await Promise.all(Array.from(this.rooms.values()).map((room) => room.persistence.flush()));
+  }
+
+  async closeAll(
+    code: number = WS_CLOSE_CODE.GOING_AWAY,
+    reason = 'Server shutting down',
+  ): Promise<void> {
+    await this.flushAll();
+    const docIds = Array.from(this.rooms.keys());
     for (const room of this.rooms.values()) {
       for (const conn of room.connections) {
         conn.ws.close(code, reason);
       }
-      this.destroyRoom(room.docId);
     }
+    await Promise.all(docIds.map((docId) => this.destroyRoom(docId)));
   }
 }

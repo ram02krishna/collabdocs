@@ -11,6 +11,7 @@ export interface DocStateResult {
 export interface DocStore {
   load(docId: string): Promise<{ snapshot?: Uint8Array; updates: Uint8Array[] }>;
   append(docId: string, update: Uint8Array, userId?: string): Promise<void>;
+  touchUpdatedAt?: (docId: string) => Promise<void>;
 }
 
 /**
@@ -155,5 +156,9 @@ export class PostgresDocStore implements DocStore {
 
   async append(docId: string, update: Uint8Array, userId?: string): Promise<void> {
     await appendUpdate(this.db, docId, update, userId);
+  }
+
+  async touchUpdatedAt(docId: string): Promise<void> {
+    await touchDocumentUpdatedAt(this.db, docId);
   }
 }
