@@ -78,3 +78,9 @@ All state-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` r
 | `GET`  | `/api/docs/:id/comments`              | Viewer    | List anchored comments and replies                      |
 | `POST` | `/api/docs/:id/comments`              | Commenter | Create anchored comment or reply (`Y.RelativePosition`) |
 | `POST` | `/api/docs/:id/comments/:cid/resolve` | Commenter | Toggle comment thread resolved state                    |
+
+## Search
+
+| Method | Path            | Min Role      | Description                                                    |
+| ------ | --------------- | ------------- | -------------------------------------------------------------- |
+| `GET`  | `/api/search?q` | Authenticated | Full-text Postgres `tsvector` search scoped to accessible docs |

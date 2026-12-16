@@ -10,14 +10,16 @@ import {
   LogOut,
   Pencil,
   Plus,
+  Search,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiClientError, type ApiDocument } from '@/lib/api';
 import { useAuth } from './AuthProvider';
+import { SearchPalette } from './SearchPalette';
 import { useToast } from './ToastProvider';
 
 function buildDocumentTree(docs: ApiDocument[]) {
@@ -52,6 +54,18 @@ export function AppShell({
   const [newWsDialogOpen, setNewWsDialogOpen] = useState(false);
   const [renameDoc, setRenameDoc] = useState<ApiDocument | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const { data: workspacesData, isLoading: wsLoading } = useQuery({
     queryKey: ['workspaces'],
@@ -206,6 +220,16 @@ export function AppShell({
             </span>
             <span>CollabDocs</span>
           </Link>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Search documents"
+            title="Search (Ctrl+K)"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Ctrl+K</span>
+          </button>
         </div>
 
         {/* Workspace Switcher */}
@@ -459,6 +483,8 @@ export function AppShell({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
   );
 }
