@@ -72,6 +72,27 @@ export const shareLinkSchema = z.object({
 });
 export type ApiShareLink = z.infer<typeof shareLinkSchema>;
 
+export const commentAnchorSchema = z.object({
+  start: z.unknown(),
+  end: z.unknown(),
+  quote: z.string().optional(),
+});
+export type ApiCommentAnchor = z.infer<typeof commentAnchorSchema>;
+
+export const commentSchema = z.object({
+  id: z.string().uuid(),
+  docId: z.string().uuid(),
+  parentId: z.string().uuid().nullable(),
+  authorId: z.string().uuid(),
+  authorName: z.string().optional(),
+  authorEmail: z.string().optional(),
+  body: z.string(),
+  anchor: commentAnchorSchema.nullable(),
+  resolvedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ApiComment = z.infer<typeof commentSchema>;
+
 const apiErrorBodySchema = z.object({
   error: z.object({
     code: z.string(),
@@ -359,6 +380,28 @@ export const api = {
       `/api/uploads/resolve?docId=${encodeURIComponent(docId)}&key=${encodeURIComponent(key)}`,
       {
         schema: z.object({ url: z.string().url() }),
+      },
+    ),
+
+  listComments: (docId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/comments`, {
+      schema: z.object({ comments: z.array(commentSchema) }),
+    }),
+  createComment: (
+    docId: string,
+    input: { body: string; parentId?: string | null; anchor?: ApiCommentAnchor | null },
+  ) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/comments`, {
+      method: 'POST',
+      body: input,
+      schema: z.object({ comment: commentSchema }),
+    }),
+  resolveComment: (docId: string, commentId: string) =>
+    apiRequest(
+      `/api/docs/${encodeURIComponent(docId)}/comments/${encodeURIComponent(commentId)}/resolve`,
+      {
+        method: 'POST',
+        schema: z.object({ comment: commentSchema }),
       },
     ),
 };

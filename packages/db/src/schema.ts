@@ -190,6 +190,7 @@ export const docVersions = pgTable(
 export interface CommentAnchor {
   start: unknown;
   end: unknown;
+  quote?: string;
 }
 
 export const comments = pgTable(

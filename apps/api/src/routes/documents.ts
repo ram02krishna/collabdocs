@@ -1,9 +1,10 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import * as Y from 'yjs';
 import { z } from 'zod';
 import {
   appendUpdate,
+  comments,
   docPermissions,
   docVersions,
   documents,
@@ -35,9 +36,23 @@ const docIdParam = z.object({ id: z.string().uuid() });
 const docPermParam = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
 const docShareLinkParam = z.object({ id: z.string().uuid(), linkId: z.string().uuid() });
 const docVersionParam = z.object({ id: z.string().uuid(), vid: z.string().uuid() });
+const docCommentParam = z.object({ id: z.string().uuid(), cid: z.string().uuid() });
 
 const createVersionSchema = z.object({
   label: z.string().trim().min(1).max(100),
+});
+
+const createCommentSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+  parentId: z.string().uuid().nullable().optional(),
+  anchor: z
+    .object({
+      start: z.unknown(),
+      end: z.unknown(),
+      quote: z.string().max(500).optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 const createDocSchema = z.object({
@@ -821,6 +836,125 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       });
 
       res.status(200).json({ ok: true, versionId: vid });
+    }),
+  );
+
+  // Anchored comments
+  router.get(
+    '/:id/comments',
+    validateParams(docIdParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      await requireDocRole(user.id, id, 'viewer');
+
+      const rows = await db
+        .select({
+          id: comments.id,
+          docId: comments.docId,
+          parentId: comments.parentId,
+          authorId: comments.authorId,
+          authorName: users.name,
+          authorEmail: users.email,
+          body: comments.body,
+          anchor: comments.anchor,
+          resolvedAt: comments.resolvedAt,
+          createdAt: comments.createdAt,
+        })
+        .from(comments)
+        .innerJoin(users, eq(comments.authorId, users.id))
+        .where(eq(comments.docId, id))
+        .orderBy(asc(comments.createdAt));
+
+      res.status(200).json({ comments: rows });
+    }),
+  );
+
+  router.post(
+    '/:id/comments',
+    validateParams(docIdParam),
+    validateBody(createCommentSchema),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      const body = req.body as z.infer<typeof createCommentSchema>;
+      await requireDocRole(user.id, id, 'commenter');
+
+      if (body.parentId) {
+        const [parent] = await db
+          .select({ id: comments.id })
+          .from(comments)
+          .where(and(eq(comments.id, body.parentId), eq(comments.docId, id)))
+          .limit(1);
+        if (!parent) {
+          throw AppError.notFound('Parent comment not found');
+        }
+      }
+
+      const anchorValue = body.anchor
+        ? {
+            start: body.anchor.start ?? null,
+            end: body.anchor.end ?? null,
+            ...(body.anchor.quote !== undefined ? { quote: body.anchor.quote } : {}),
+          }
+        : null;
+
+      const [created] = await db
+        .insert(comments)
+        .values({
+          docId: id,
+          parentId: body.parentId ?? null,
+          authorId: user.id,
+          body: body.body,
+          anchor: anchorValue,
+        })
+        .returning();
+
+      await publishControlEvent(pubsub, {
+        type: 'comment_updated',
+        docId: id,
+      });
+
+      res.status(201).json({
+        comment: {
+          ...created,
+          authorName: user.name,
+          authorEmail: user.email,
+        },
+      });
+    }),
+  );
+
+  router.post(
+    '/:id/comments/:cid/resolve',
+    validateParams(docCommentParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id, cid } = req.params as z.infer<typeof docCommentParam>;
+      await requireDocRole(user.id, id, 'commenter');
+
+      const [existing] = await db
+        .select({ id: comments.id, resolvedAt: comments.resolvedAt })
+        .from(comments)
+        .where(and(eq(comments.id, cid), eq(comments.docId, id)))
+        .limit(1);
+
+      if (!existing) {
+        throw AppError.notFound('Comment not found');
+      }
+
+      const [updated] = await db
+        .update(comments)
+        .set({ resolvedAt: existing.resolvedAt ? null : new Date() })
+        .where(eq(comments.id, cid))
+        .returning();
+
+      await publishControlEvent(pubsub, {
+        type: 'comment_updated',
+        docId: id,
+      });
+
+      res.status(200).json({ comment: updated });
     }),
   );
 

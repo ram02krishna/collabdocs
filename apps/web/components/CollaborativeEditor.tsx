@@ -12,16 +12,18 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { History, Share2 } from 'lucide-react';
+import { History, MessageSquare, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
+import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
 import { CollabImage } from '@/lib/collab/extensions/collabImage';
+import { CommentHighlightExtension } from '@/lib/collab/extensions/commentHighlight';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
-import { api, ApiClientError } from '@/lib/api';
+import { api, ApiClientError, type ApiComment } from '@/lib/api';
 import { isAllowedLinkUri } from '@/lib/collab/sanitize';
 import { filterSlashCommands, type SlashCommandItem } from '@/lib/collab/slashCommands';
+import { CommentsSidebar } from './CommentsSidebar';
 import { EditorToolbar } from './EditorToolbar';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ShareDialog } from './ShareDialog';
@@ -58,6 +60,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const { notify } = useToast();
   const [effectiveRole, setEffectiveRole] = useState<Role>(role);
   const canEdit = canEditRole(effectiveRole);
+  const canComment = canCommentRole(effectiveRole);
 
   useEffect(() => {
     setEffectiveRole(role);
@@ -76,6 +79,9 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentRefreshSignal, setCommentRefreshSignal] = useState(0);
+  const commentsRef = useRef<ApiComment[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [revokedReason, setRevokedReason] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -129,6 +135,8 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         notify('This document was deleted', 'error');
       } else if (event.type === 'access_revoked' && event.userId === user.id) {
         setRevokedReason('Your access to this document was revoked.');
+      } else if (event.type === 'comment_updated') {
+        setCommentRefreshSignal((n) => n + 1);
       }
     });
     const unsubClosed = provider.on('closed', ({ code, reason }) => {
@@ -311,6 +319,9 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         CodeBlockWithLang,
         Callout,
         CollabImage.configure({ docId }),
+        CommentHighlightExtension.configure({
+          getComments: () => commentsRef.current,
+        }),
         Table.configure({ resizable: false }),
         TableRow,
         TableHeader,
@@ -506,7 +517,22 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
 
           <button
             type="button"
-            onClick={() => setHistoryOpen(true)}
+            onClick={() => {
+              setHistoryOpen(false);
+              setCommentsOpen((prev) => !prev);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            Comments
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCommentsOpen(false);
+              setHistoryOpen(true);
+            }}
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <History className="h-3.5 w-3.5" />
@@ -563,6 +589,21 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         />
       )}
 
+      <CommentsSidebar
+        docId={docId}
+        editor={editor}
+        canComment={canComment}
+        open={commentsOpen}
+        onOpenChange={setCommentsOpen}
+        refreshSignal={commentRefreshSignal}
+        onCommentsLoaded={(list) => {
+          commentsRef.current = list;
+          if (editor) {
+            // Trigger ProseMirror decoration recalculation when comments arrive
+            editor.view.dispatch(editor.state.tr.setMeta('commentHighlightRefresh', true));
+          }
+        }}
+      />
       <HistoryDrawer
         docId={docId}
         canEdit={canEdit}

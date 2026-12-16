@@ -403,4 +403,64 @@ describe('apps/api integration (Testcontainers + supertest)', () => {
     expect(resolveRes.status).toBe(200);
     expect(resolveRes.body.url).toContain('http://localhost:9000');
   });
+
+  it('allows commenter to create and resolve comments while denying viewer mutations', async () => {
+    const owner = await registerUser('comment-owner@collabdocs.dev', 'Comment Owner');
+    const commenter = await registerUser('comment-writer@collabdocs.dev', 'Comment Writer');
+    const viewer = await registerUser('comment-viewer@collabdocs.dev', 'Comment Viewer');
+
+    const wsRes = await owner.agent.get('/api/workspaces');
+    const workspaceId = wsRes.body.workspaces[0].id as string;
+    const docRes = await owner.agent
+      .post('/api/docs')
+      .set(CSRF)
+      .send({ workspaceId, title: 'Comment Doc' });
+    const docId = docRes.body.document.id as string;
+
+    await owner.agent
+      .post(`/api/docs/${docId}/permissions`)
+      .set(CSRF)
+      .send({ userId: commenter.user.id, role: 'commenter' });
+    await owner.agent
+      .post(`/api/docs/${docId}/permissions`)
+      .set(CSRF)
+      .send({ userId: viewer.user.id, role: 'viewer' });
+
+    // Viewer cannot create comments
+    const viewerCreate = await viewer.agent
+      .post(`/api/docs/${docId}/comments`)
+      .set(CSRF)
+      .send({ body: 'Viewer should fail', anchor: { start: null, end: null } });
+    expect(viewerCreate.status).toBe(403);
+
+    // Commenter can create anchored comment and reply
+    const createRes = await commenter.agent
+      .post(`/api/docs/${docId}/comments`)
+      .set(CSRF)
+      .send({
+        body: 'Commenter note',
+        anchor: { start: 'AQID', end: 'BAUG', quote: 'target phrase' },
+      });
+    expect(createRes.status).toBe(201);
+    const commentId = createRes.body.comment.id as string;
+    expect(createRes.body.comment.anchor.quote).toBe('target phrase');
+
+    // Viewer can read comments
+    const listRes = await viewer.agent.get(`/api/docs/${docId}/comments`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.comments).toHaveLength(1);
+
+    // Viewer cannot resolve
+    const viewerResolve = await viewer.agent
+      .post(`/api/docs/${docId}/comments/${commentId}/resolve`)
+      .set(CSRF);
+    expect(viewerResolve.status).toBe(403);
+
+    // Commenter can resolve
+    const resolveRes = await commenter.agent
+      .post(`/api/docs/${docId}/comments/${commentId}/resolve`)
+      .set(CSRF);
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.comment.resolvedAt).toBeTruthy();
+  });
 });
