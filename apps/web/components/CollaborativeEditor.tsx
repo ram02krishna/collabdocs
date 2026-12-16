@@ -4,18 +4,26 @@ import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
+import { Table } from '@tiptap/extension-table';
+import { TableCell } from '@tiptap/extension-table-cell';
+import { TableHeader } from '@tiptap/extension-table-header';
+import { TableRow } from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { History, Share2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
+import { Callout } from '@/lib/collab/extensions/callout';
+import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
 import { isAllowedLinkUri } from '@/lib/collab/sanitize';
+import { filterSlashCommands, type SlashCommandItem } from '@/lib/collab/slashCommands';
 import { EditorToolbar } from './EditorToolbar';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ShareDialog } from './ShareDialog';
+import { SlashMenu } from './SlashMenu';
 import { useToast } from './ToastProvider';
 
 interface OnlineUser {
@@ -23,6 +31,15 @@ interface OnlineUser {
   id: string;
   name: string;
   color: string;
+}
+
+interface SlashMenuState {
+  open: boolean;
+  query: string;
+  from: number;
+  to: number;
+  selectedIndex: number;
+  position: { top: number; left: number };
 }
 
 interface CollaborativeEditorProps {
@@ -59,6 +76,23 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [revokedReason, setRevokedReason] = useState<string | null>(null);
+  const [slashState, setSlashState] = useState<SlashMenuState>({
+    open: false,
+    query: '',
+    from: 0,
+    to: 0,
+    selectedIndex: 0,
+    position: { top: 0, left: 0 },
+  });
+  const slashRef = useRef(slashState);
+  slashRef.current = slashState;
+
+  const filteredSlashItems = useMemo(
+    () => filterSlashCommands(slashState.query),
+    [slashState.query],
+  );
+  const filteredSlashRef = useRef(filteredSlashItems);
+  filteredSlashRef.current = filteredSlashItems;
 
   useEffect(() => {
     const syncOnlineUsers = () => {
@@ -112,6 +146,64 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
     };
   }, [provider, notify, user.id]);
 
+  const executeSlashCommand = useCallback(
+    (activeEditor: Editor, item: SlashCommandItem, range: { from: number; to: number }) => {
+      activeEditor.chain().focus().deleteRange(range).run();
+
+      switch (item.id) {
+        case 'heading1':
+          activeEditor.chain().focus().setHeading({ level: 1 }).run();
+          break;
+        case 'heading2':
+          activeEditor.chain().focus().setHeading({ level: 2 }).run();
+          break;
+        case 'heading3':
+          activeEditor.chain().focus().setHeading({ level: 3 }).run();
+          break;
+        case 'bulletList':
+          activeEditor.chain().focus().toggleBulletList().run();
+          break;
+        case 'orderedList':
+          activeEditor.chain().focus().toggleOrderedList().run();
+          break;
+        case 'taskList':
+          activeEditor.chain().focus().toggleTaskList().run();
+          break;
+        case 'blockquote':
+          activeEditor.chain().focus().toggleBlockquote().run();
+          break;
+        case 'codeBlock':
+          activeEditor.chain().focus().setCodeBlock().run();
+          break;
+        case 'callout':
+          activeEditor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { tone: 'info' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run();
+          break;
+        case 'divider':
+          activeEditor.chain().focus().setHorizontalRule().run();
+          break;
+        case 'table':
+          activeEditor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+          break;
+        case 'image':
+          notify('Use the image upload button or paste/drop an image', 'info');
+          break;
+        default:
+          break;
+      }
+
+      setSlashState((prev) => ({ ...prev, open: false }));
+    },
+    [notify],
+  );
+
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -120,9 +212,16 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         StarterKit.configure({
           undoRedo: false,
           link: false,
+          codeBlock: false,
         }),
+        CodeBlockWithLang,
+        Callout,
+        Table.configure({ resizable: false }),
+        TableRow,
+        TableHeader,
+        TableCell,
         Placeholder.configure({
-          placeholder: 'Start writing...',
+          placeholder: 'Type "/" for commands or start writing...',
         }),
         Link.configure({
           openOnClick: false,
@@ -146,9 +245,82 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
           },
         }),
       ],
+      editorProps: {
+        handleKeyDown: (view, event) => {
+          if (!slashRef.current.open) return false;
+          const items = filteredSlashRef.current;
+
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            setSlashState((prev) => ({
+              ...prev,
+              selectedIndex: items.length === 0 ? 0 : (prev.selectedIndex + 1) % items.length,
+            }));
+            return true;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            setSlashState((prev) => ({
+              ...prev,
+              selectedIndex:
+                items.length === 0 ? 0 : (prev.selectedIndex - 1 + items.length) % items.length,
+            }));
+            return true;
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            setSlashState((prev) => ({ ...prev, open: false }));
+            return true;
+          }
+          if (event.key === 'Enter') {
+            const chosen = items[slashRef.current.selectedIndex];
+            if (chosen && editorRef.current) {
+              event.preventDefault();
+              executeSlashCommand(editorRef.current, chosen, {
+                from: slashRef.current.from,
+                to: slashRef.current.to,
+              });
+              return true;
+            }
+          }
+          void view;
+          return false;
+        },
+      },
+      onSelectionUpdate: ({ editor: activeEditor }) => {
+        if (!activeEditor.isEditable) {
+          if (slashRef.current.open) {
+            setSlashState((prev) => ({ ...prev, open: false }));
+          }
+          return;
+        }
+        const { from } = activeEditor.state.selection;
+        const $from = activeEditor.state.doc.resolve(from);
+        const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+        const match = /(?:^|\s)\/([^\s/]*)$/.exec(textBefore);
+
+        if (match) {
+          const query = match[1] ?? '';
+          const slashPos = from - query.length - 1;
+          const coords = activeEditor.view.coordsAtPos(from);
+          setSlashState({
+            open: true,
+            query,
+            from: slashPos,
+            to: from,
+            selectedIndex: 0,
+            position: { top: coords.bottom + 6, left: coords.left },
+          });
+        } else if (slashRef.current.open) {
+          setSlashState((prev) => ({ ...prev, open: false }));
+        }
+      },
     },
     [provider],
   );
+
+  const editorRef = useRef<Editor | null>(null);
+  editorRef.current = editor;
 
   useEffect(() => {
     if (editor) {
@@ -246,6 +418,17 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         <h1 className="mb-6 text-3xl font-bold tracking-tight">{title}</h1>
         <EditorContent editor={editor} className="collab-editor min-h-[360px] focus:outline-none" />
       </div>
+
+      {slashState.open && editor && (
+        <SlashMenu
+          items={filteredSlashItems}
+          selectedIndex={slashState.selectedIndex}
+          position={slashState.position}
+          onSelect={(item) =>
+            executeSlashCommand(editor, item, { from: slashState.from, to: slashState.to })
+          }
+        />
+      )}
 
       <HistoryDrawer
         docId={docId}

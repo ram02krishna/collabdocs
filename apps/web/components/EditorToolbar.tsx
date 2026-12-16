@@ -2,6 +2,7 @@
 
 import type { Editor } from '@tiptap/react';
 import {
+  AlertCircle,
   Bold,
   CheckSquare,
   Code,
@@ -11,8 +12,10 @@ import {
   Italic,
   List,
   ListOrdered,
+  Minus,
   Quote,
   Redo,
+  Table as TableIcon,
   Undo,
 } from 'lucide-react';
 
@@ -45,6 +48,8 @@ function ToolbarButton({ label, active, disabled, onClick, children }: ToolbarBu
 
 export function EditorToolbar({ editor, readOnly }: { editor: Editor | null; readOnly: boolean }) {
   if (!editor) return null;
+
+  const inTable = editor.isActive('table');
 
   return (
     <div
@@ -141,6 +146,81 @@ export function EditorToolbar({ editor, readOnly }: { editor: Editor | null; rea
       >
         <Quote className="h-4 w-4" />
       </ToolbarButton>
+      <ToolbarButton
+        label="Callout"
+        active={editor.isActive('callout')}
+        disabled={readOnly}
+        onClick={() =>
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { tone: 'info' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run()
+        }
+      >
+        <AlertCircle className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton
+        label="Divider"
+        disabled={readOnly}
+        onClick={() => editor.chain().focus().setHorizontalRule().run()}
+      >
+        <Minus className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton
+        label="Insert table"
+        active={inTable}
+        disabled={readOnly}
+        onClick={() =>
+          editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+        }
+      >
+        <TableIcon className="h-4 w-4" />
+      </ToolbarButton>
+
+      {inTable && !readOnly && (
+        <div className="ml-2 flex items-center gap-1 border-l border-slate-200 pl-2 text-xs dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().addRowAfter().run()}
+            className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            +Row
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().deleteRow().run()}
+            className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            -Row
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().addColumnAfter().run()}
+            className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            +Col
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().deleteColumn().run()}
+            className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            -Col
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().deleteTable().run()}
+            className="rounded border border-red-200 px-1.5 py-0.5 text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400"
+          >
+            Del Table
+          </button>
+        </div>
+      )}
 
       <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-800" />
 
