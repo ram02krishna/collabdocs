@@ -16,13 +16,22 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "dev": "tsc -p tsconfig.json --watch",
-    "migrate": "echo \"migrations added in phase 1\"",
-    "seed": "echo \"seed added in phase 1\""
+    "generate": "drizzle-kit generate",
+    "migrate": "tsx src/migrate.ts",
+    "seed": "tsx src/seed.ts"
   },
   "dependencies": {
-    "@collabdocs/shared": "workspace:*"
+    "@collabdocs/shared": "workspace:*",
+    "argon2": "^0.41.1",
+    "drizzle-orm": "^0.40.0",
+    "postgres": "^3.4.5",
+    "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^10.22.0",
+    "drizzle-kit": "^0.30.5",
+    "testcontainers": "^10.22.0",
+    "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vitest": "^3.0.6"
   }
