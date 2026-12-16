@@ -67,6 +67,27 @@ body {
   @apply text-blue-600 underline dark:text-blue-400;
 }
 
+.collab-editor .tiptap hr {
+  @apply my-6 border-slate-200 dark:border-slate-800;
+}
+
+.collab-editor .tiptap .collab-callout {
+  @apply my-3 rounded-lg border-l-4 border-blue-500 bg-blue-50/70 px-4 py-3 text-slate-800 dark:border-blue-400 dark:bg-blue-950/40 dark:text-slate-200;
+}
+
+.collab-editor .tiptap table {
+  @apply my-4 w-full border-collapse table-fixed overflow-hidden rounded;
+}
+
+.collab-editor .tiptap th,
+.collab-editor .tiptap td {
+  @apply border border-slate-300 px-3 py-1.5 text-left text-sm align-top dark:border-slate-700;
+}
+
+.collab-editor .tiptap th {
+  @apply bg-slate-100 font-semibold dark:bg-slate-900;
+}
+
 .collaboration-carets__caret {
   border-left: 2px solid #2563eb;
   border-right: 2px solid #2563eb;
