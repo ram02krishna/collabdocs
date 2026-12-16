@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type { DocStore } from '@collabdocs/db';
-import { AppError, WS_CLOSE_CODE, type Logger } from '@collabdocs/shared';
+import { AppError, WS_CLOSE_CODE, type Logger, type PubSub, type Role } from '@collabdocs/shared';
 import { RoomManager, type RoomConnection } from './roomManager.js';
 import { verifyGatewayTicket } from './ticketAuth.js';
 import { MemoryTicketStore, type TicketStore } from './ticketStore.js';
@@ -12,8 +12,11 @@ export const MAX_WS_PAYLOAD_BYTES = 1024 * 1024; // 1 MB
 export interface GatewayServerOptions {
   wsTicketSecret: string;
   logger: Logger;
+  nodeId?: string;
   ticketStore?: TicketStore;
   docStore?: DocStore;
+  pubsub?: PubSub;
+  resolveRole?: (userId: string, docId: string) => Promise<Role | null>;
   roomGracePeriodMs?: number;
   batchWindowMs?: number;
   maxDocBytes?: number;
@@ -34,7 +37,10 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   const ticketStore = options.ticketStore ?? new MemoryTicketStore();
   const roomManager = new RoomManager({
     logger,
+    nodeId: options.nodeId,
     docStore: options.docStore,
+    pubsub: options.pubsub,
+    resolveRole: options.resolveRole,
     roomGracePeriodMs: options.roomGracePeriodMs,
     batchWindowMs: options.batchWindowMs,
     maxDocBytes: options.maxDocBytes,

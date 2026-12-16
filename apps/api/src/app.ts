@@ -19,6 +19,7 @@ import { createWorkspacesRouter } from './routes/workspaces.js';
 export interface CreateAppDeps {
   db: Database;
   pingDb: () => Promise<boolean>;
+  pingRedis?: () => Promise<boolean>;
   config: ApiConfig;
   logger: Logger;
   pubsub?: PubSub;
@@ -27,7 +28,7 @@ export interface CreateAppDeps {
 }
 
 export function createApp(deps: CreateAppDeps): Application {
-  const { db, pingDb, config, logger } = deps;
+  const { db, pingDb, pingRedis, config, logger } = deps;
   const pubsub = deps.pubsub ?? new MemoryPubSub();
   const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
   const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
@@ -66,9 +67,12 @@ export function createApp(deps: CreateAppDeps): Application {
   app.get('/readyz', async (_req, res) => {
     try {
       await pingDb();
-      res.status(200).json({ ok: true, postgres: 'up' });
+      if (pingRedis) {
+        await pingRedis();
+      }
+      res.status(200).json({ ok: true, postgres: 'up', ...(pingRedis ? { redis: 'up' } : {}) });
     } catch {
-      res.status(503).json({ ok: false, postgres: 'down' });
+      res.status(503).json({ ok: false });
     }
   });
 

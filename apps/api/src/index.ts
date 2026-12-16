@@ -1,5 +1,5 @@
 import { createDb } from '@collabdocs/db';
-import { MemoryPubSub, createLogger } from '@collabdocs/shared';
+import { MemoryPubSub, RedisPubSub, createLogger } from '@collabdocs/shared';
 import { createApp } from './app.js';
 import { loadApiConfig } from './config.js';
 
@@ -8,27 +8,31 @@ async function main(): Promise<void> {
   const logger = createLogger({
     service: 'api',
     level: config.LOG_LEVEL,
-    pretty: config.NODE_ENV === 'development',
   });
 
   const dbClient = createDb(config.DATABASE_URL);
-  const pubsub = new MemoryPubSub();
+  const redisPubSub = config.REDIS_URL
+    ? new RedisPubSub({ redisUrl: config.REDIS_URL, logger })
+    : null;
+  const pubsub = redisPubSub ?? new MemoryPubSub();
 
   const app = createApp({
     db: dbClient.db,
     pingDb: dbClient.ping,
+    pingRedis: redisPubSub ? () => redisPubSub.ping() : undefined,
     config,
     logger,
     pubsub,
   });
 
   const server = app.listen(config.API_PORT, () => {
-    logger.info({ port: config.API_PORT }, 'API server listening');
+    logger.info({ port: config.API_PORT, redis: Boolean(redisPubSub) }, 'API server listening');
   });
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down API server');
     server.close(async () => {
+      await redisPubSub?.close();
       await dbClient.close();
       process.exit(0);
     });

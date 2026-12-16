@@ -1,9 +1,13 @@
+import { Redis } from 'ioredis';
+import type { Logger } from '@collabdocs/shared';
+
 export interface TicketStore {
   /**
    * Attempts to mark a ticket jti as used for ttlSeconds.
    * Returns true if this is the first use, false if already consumed.
    */
   consumeOnce(jti: string, ttlSeconds: number): Promise<boolean>;
+  close?: () => Promise<void>;
 }
 
 export class MemoryTicketStore implements TicketStore {
@@ -13,7 +17,6 @@ export class MemoryTicketStore implements TicketStore {
 
   async consumeOnce(jti: string, ttlSeconds: number): Promise<boolean> {
     const current = this.now();
-    // Opportunistically prune expired entries.
     for (const [key, expiresAt] of this.used) {
       if (expiresAt <= current) {
         this.used.delete(key);
@@ -27,5 +30,37 @@ export class MemoryTicketStore implements TicketStore {
 
     this.used.set(jti, current + ttlSeconds * 1000);
     return true;
+  }
+}
+
+export class RedisTicketStore implements TicketStore {
+  private readonly redis: Redis;
+  private readonly fallback = new MemoryTicketStore();
+
+  constructor(
+    redisUrl: string,
+    private readonly logger?: Logger,
+  ) {
+    this.redis = new Redis(redisUrl, {
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    });
+    this.redis.on('error', (err) => {
+      this.logger?.warn({ err }, 'RedisTicketStore connection error');
+    });
+  }
+
+  async consumeOnce(jti: string, ttlSeconds: number): Promise<boolean> {
+    try {
+      const res = await this.redis.set(`ws:jti:${jti}`, '1', 'EX', ttlSeconds, 'NX');
+      return res === 'OK';
+    } catch (err) {
+      this.logger?.warn({ err }, 'RedisTicketStore unavailable; falling back to in-memory set');
+      return this.fallback.consumeOnce(jti, ttlSeconds);
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.redis.quit().catch(() => undefined);
   }
 }

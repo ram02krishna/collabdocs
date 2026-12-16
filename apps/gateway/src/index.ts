@@ -1,8 +1,9 @@
-import { PostgresDocStore, createDb } from '@collabdocs/db';
-import { createLogger } from '@collabdocs/shared';
+import { PostgresDocStore, createDb, getEffectiveRole } from '@collabdocs/db';
+import { MemoryPubSub, RedisPubSub, createLogger } from '@collabdocs/shared';
 import { loadGatewayConfig } from './config.js';
 import { MemoryDocStore } from './docStore.js';
 import { createGatewayServer } from './server.js';
+import { MemoryTicketStore, RedisTicketStore, type TicketStore } from './ticketStore.js';
 
 async function main(): Promise<void> {
   const config = loadGatewayConfig();
@@ -14,19 +15,37 @@ async function main(): Promise<void> {
   const dbClient = config.DATABASE_URL ? createDb(config.DATABASE_URL) : null;
   const docStore = dbClient ? new PostgresDocStore(dbClient.db) : new MemoryDocStore();
 
+  const redisPubSub = config.REDIS_URL
+    ? new RedisPubSub({ redisUrl: config.REDIS_URL, logger })
+    : null;
+  const pubsub = redisPubSub ?? new MemoryPubSub();
+  const ticketStore: TicketStore = config.REDIS_URL
+    ? new RedisTicketStore(config.REDIS_URL, logger)
+    : new MemoryTicketStore();
+
   const gateway = createGatewayServer({
     wsTicketSecret: config.WS_TICKET_SECRET,
     logger,
     docStore,
+    pubsub,
+    ticketStore,
+    resolveRole: dbClient
+      ? (userId, docId) => getEffectiveRole(dbClient.db, userId, docId)
+      : undefined,
     batchWindowMs: config.GATEWAY_BATCH_WINDOW_MS,
   });
 
   const port = await gateway.listen(config.GATEWAY_PORT);
-  logger.info({ port, durable: Boolean(dbClient) }, 'Gateway server listening');
+  logger.info(
+    { port, durable: Boolean(dbClient), redis: Boolean(redisPubSub) },
+    'Gateway server listening',
+  );
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down gateway server');
     await gateway.close();
+    await ticketStore.close?.();
+    await redisPubSub?.close();
     await dbClient?.close();
     process.exit(0);
   };
