@@ -13,6 +13,7 @@
   "dependencies": {
     "@collabdocs/db": "workspace:*",
     "@collabdocs/shared": "workspace:*",
+    "ioredis": "^5.5.0",
     "jose": "^6.0.8",
     "lib0": "^0.2.104",
     "prom-client": "^15.1.3",

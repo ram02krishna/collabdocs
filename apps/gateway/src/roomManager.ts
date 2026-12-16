@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import { Gauge } from 'prom-client';
@@ -12,11 +13,19 @@ import * as Y from 'yjs';
 import type { WebSocket } from 'ws';
 import type { DocStore } from '@collabdocs/db';
 import {
+  MemoryPubSub,
   WS_CLOSE_CODE,
   WS_MESSAGE_TYPE,
+  awarenessChannel,
   canEditRole,
+  controlChannel,
+  docChannel,
+  wsControlEventSchema,
   type Logger,
+  type PubSub,
   type Role,
+  type Unsubscribe,
+  type WsControlEvent,
 } from '@collabdocs/shared';
 import { MemoryDocStore } from './docStore.js';
 import { PersistenceQueue } from './persistenceQueue.js';
@@ -42,6 +51,7 @@ export interface Room {
   ready: boolean;
   readyPromise: Promise<void>;
   destroyTimer: NodeJS.Timeout | null;
+  unsubscribers: Unsubscribe[];
   updateHandler: (update: Uint8Array, origin: unknown) => void;
   awarenessUpdateHandler: (
     changed: { added: number[]; updated: number[]; removed: number[] },
@@ -51,7 +61,10 @@ export interface Room {
 
 export interface RoomManagerOptions {
   logger: Logger;
+  nodeId?: string;
   docStore?: DocStore;
+  pubsub?: PubSub;
+  resolveRole?: (userId: string, docId: string) => Promise<Role | null>;
   roomGracePeriodMs?: number;
   batchWindowMs?: number;
   maxDocBytes?: number;
@@ -72,6 +85,31 @@ function encodeAwarenessFrame(awareness: Awareness, clients: number[]): Uint8Arr
   return encoding.toUint8Array(encoder);
 }
 
+function encodeControlFrame(event: WsControlEvent): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CONTROL);
+  encoding.writeVarString(encoder, JSON.stringify(event));
+  return encoding.toUint8Array(encoder);
+}
+
+function encodePubSubEnvelope(nodeId: string, payload: Uint8Array): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarString(encoder, nodeId);
+  encoding.writeVarUint8Array(encoder, payload);
+  return encoding.toUint8Array(encoder);
+}
+
+function decodePubSubEnvelope(raw: Uint8Array): { nodeId: string; payload: Uint8Array } | null {
+  try {
+    const decoder = decoding.createDecoder(raw);
+    const nodeId = decoding.readVarString(decoder);
+    const payload = decoding.readVarUint8Array(decoder);
+    return { nodeId, payload };
+  } catch {
+    return null;
+  }
+}
+
 export function extractAwarenessClientIds(update: Uint8Array): number[] | null {
   try {
     const decoder = decoding.createDecoder(update);
@@ -90,9 +128,12 @@ export function extractAwarenessClientIds(update: Uint8Array): number[] | null {
 }
 
 export class RoomManager {
+  public readonly nodeId: string;
   private readonly rooms = new Map<string, Room>();
   private readonly logger: Logger;
   private readonly docStore: DocStore;
+  private readonly pubsub: PubSub;
+  private readonly resolveRole?: (userId: string, docId: string) => Promise<Role | null>;
   private readonly roomGracePeriodMs: number;
   private readonly batchWindowMs: number;
   private readonly maxDocBytes: number;
@@ -100,8 +141,11 @@ export class RoomManager {
   private totalQueuedBytes = 0;
 
   constructor(options: RoomManagerOptions) {
+    this.nodeId = options.nodeId ?? randomUUID();
     this.logger = options.logger;
     this.docStore = options.docStore ?? new MemoryDocStore();
+    this.pubsub = options.pubsub ?? new MemoryPubSub();
+    this.resolveRole = options.resolveRole;
     this.roomGracePeriodMs = options.roomGracePeriodMs ?? 30_000;
     this.batchWindowMs = options.batchWindowMs ?? 150;
     this.maxDocBytes = options.maxDocBytes ?? MAX_RECONSTRUCTED_DOC_BYTES;
@@ -139,6 +183,7 @@ export class RoomManager {
     const doc = new Y.Doc();
     const awareness = new Awareness(doc);
     const connections = new Set<RoomConnection>();
+    const unsubscribers: Unsubscribe[] = [];
 
     const persistence = new PersistenceQueue({
       docId,
@@ -156,7 +201,6 @@ export class RoomManager {
         return;
       }
 
-      // Guard reconstructed document size against runaway payloads.
       if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
         this.logger.warn({ docId }, 'Reconstructed document exceeded maxDocBytes; closing room');
         for (const c of connections) {
@@ -165,12 +209,18 @@ export class RoomManager {
         return;
       }
 
+      // Only the originating node persists and publishes to Redis; updates from Redis are local-only.
       if (origin !== 'redis') {
         const userId =
           origin && typeof origin === 'object' && 'userId' in origin
             ? String((origin as RoomConnection).userId)
             : undefined;
         persistence.enqueue(update, userId);
+
+        const envelope = encodePubSubEnvelope(this.nodeId, update);
+        void this.pubsub.publish(docChannel(docId), envelope).catch((err: unknown) => {
+          this.logger.warn({ err, docId }, 'Failed to publish doc update to PubSub');
+        });
       }
 
       const frame = encodeSyncUpdateFrame(update);
@@ -188,7 +238,21 @@ export class RoomManager {
     ) => {
       const changedClients = [...changed.added, ...changed.updated, ...changed.removed];
       if (changedClients.length === 0) return;
-      const frame = encodeAwarenessFrame(awareness, changedClients);
+
+      const awarenessBytes = encodeAwarenessUpdate(awareness, changedClients);
+
+      if (origin !== 'redis') {
+        const envelope = encodePubSubEnvelope(this.nodeId, awarenessBytes);
+        void this.pubsub.publish(awarenessChannel(docId), envelope).catch((err: unknown) => {
+          this.logger.warn({ err, docId }, 'Failed to publish awareness update to PubSub');
+        });
+      }
+
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.AWARENESS);
+      encoding.writeVarUint8Array(encoder, awarenessBytes);
+      const frame = encoding.toUint8Array(encoder);
+
       for (const conn of connections) {
         if (conn === origin) continue;
         if (conn.ws.readyState === conn.ws.OPEN) {
@@ -209,11 +273,43 @@ export class RoomManager {
       ready: false,
       readyPromise: Promise.resolve(),
       destroyTimer: null,
+      unsubscribers,
       updateHandler,
       awarenessUpdateHandler,
     };
 
+    const bufferedUpdates: Uint8Array[] = [];
+    const bufferedAwareness: Uint8Array[] = [];
+
+    // Section 7.2: Subscribe to Redis channels BEFORE loading from Postgres so no concurrent updates are missed.
     room.readyPromise = (async () => {
+      const unsubDoc = await this.pubsub.subscribe(docChannel(docId), (raw) => {
+        const decoded = decodePubSubEnvelope(raw);
+        if (!decoded || decoded.nodeId === this.nodeId) return;
+        if (!room.ready) {
+          bufferedUpdates.push(decoded.payload);
+          return;
+        }
+        Y.applyUpdate(doc, decoded.payload, 'redis');
+      });
+      unsubscribers.push(unsubDoc);
+
+      const unsubAw = await this.pubsub.subscribe(awarenessChannel(docId), (raw) => {
+        const decoded = decodePubSubEnvelope(raw);
+        if (!decoded || decoded.nodeId === this.nodeId) return;
+        if (!room.ready) {
+          bufferedAwareness.push(decoded.payload);
+          return;
+        }
+        applyAwarenessUpdate(awareness, decoded.payload, 'redis');
+      });
+      unsubscribers.push(unsubAw);
+
+      const unsubCtrl = await this.pubsub.subscribe(controlChannel(docId), (raw) => {
+        void this.handleControlMessage(room, raw);
+      });
+      unsubscribers.push(unsubCtrl);
+
       const state = await this.docStore.load(docId);
       if (state.snapshot) {
         Y.applyUpdate(doc, state.snapshot, 'load');
@@ -221,12 +317,20 @@ export class RoomManager {
       for (const u of state.updates) {
         Y.applyUpdate(doc, u, 'load');
       }
+      for (const buffered of bufferedUpdates) {
+        Y.applyUpdate(doc, buffered, 'redis');
+      }
+      for (const bufferedAw of bufferedAwareness) {
+        applyAwarenessUpdate(awareness, bufferedAw, 'redis');
+      }
+
       if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
         throw new Error('Reconstructed document exceeds maximum allowed size');
       }
       room.ready = true;
-    })().catch((err: unknown) => {
-      this.logger.error({ err, docId }, 'Failed to load document state for room');
+    })().catch(async (err: unknown) => {
+      this.logger.error({ err, docId }, 'Failed to initialize room');
+      await Promise.allSettled(unsubscribers.map((u) => u()));
       doc.off('update', updateHandler);
       awareness.off('update', awarenessUpdateHandler);
       awareness.destroy();
@@ -236,8 +340,85 @@ export class RoomManager {
     });
 
     this.rooms.set(docId, room);
-    this.logger.info({ docId }, 'Created room and loading persisted state');
+    this.logger.info({ docId, nodeId: this.nodeId }, 'Created room and loading persisted state');
     return room;
+  }
+
+  private async handleControlMessage(room: Room, raw: Uint8Array): Promise<void> {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(new TextDecoder().decode(raw));
+    } catch {
+      return;
+    }
+
+    const wrapper = parsedJson as { event?: unknown };
+    const parsedEvent = wsControlEventSchema.safeParse(wrapper?.event ?? parsedJson);
+    if (!parsedEvent.success) return;
+
+    const event = parsedEvent.data;
+    if (event.docId !== room.docId) return;
+
+    if (event.type === 'doc_deleted') {
+      const frame = encodeControlFrame(event);
+      for (const conn of [...room.connections]) {
+        if (conn.ws.readyState === conn.ws.OPEN) {
+          conn.ws.send(frame);
+          conn.ws.close(WS_CLOSE_CODE.FORBIDDEN, 'Document deleted');
+        }
+      }
+      return;
+    }
+
+    if (event.type === 'role_changed' || event.type === 'access_revoked') {
+      const targetUserId = event.userId;
+      let resolvedRole: Role | null = event.type === 'role_changed' ? event.role : null;
+
+      if (this.resolveRole) {
+        try {
+          resolvedRole = await this.resolveRole(targetUserId, room.docId);
+        } catch (err) {
+          this.logger.warn({ err, docId: room.docId, targetUserId }, 'Failed to re-resolve role');
+        }
+      }
+
+      for (const conn of [...room.connections]) {
+        if (conn.userId !== targetUserId) continue;
+        if (!resolvedRole) {
+          if (conn.ws.readyState === conn.ws.OPEN) {
+            conn.ws.send(
+              encodeControlFrame({
+                type: 'access_revoked',
+                docId: room.docId,
+                userId: targetUserId,
+              }),
+            );
+            conn.ws.close(WS_CLOSE_CODE.FORBIDDEN, 'Document access revoked');
+          }
+        } else {
+          conn.role = resolvedRole;
+          if (conn.ws.readyState === conn.ws.OPEN) {
+            conn.ws.send(
+              encodeControlFrame({
+                type: 'role_changed',
+                docId: room.docId,
+                userId: targetUserId,
+                role: resolvedRole,
+              }),
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    // Forward doc_restored / comment_updated control notifications
+    const frame = encodeControlFrame(event);
+    for (const conn of room.connections) {
+      if (conn.ws.readyState === conn.ws.OPEN) {
+        conn.ws.send(frame);
+      }
+    }
   }
 
   async addConnection(conn: RoomConnection): Promise<Room | null> {
@@ -429,13 +610,14 @@ export class RoomManager {
       clearTimeout(room.destroyTimer);
       room.destroyTimer = null;
     }
+    await Promise.allSettled(room.unsubscribers.map((u) => u()));
     await room.persistence.dispose();
     room.doc.off('update', room.updateHandler);
     room.awareness.off('update', room.awarenessUpdateHandler);
     room.awareness.destroy();
     room.doc.destroy();
     this.rooms.delete(docId);
-    this.logger.info({ docId }, 'Destroyed idle room');
+    this.logger.info({ docId, nodeId: this.nodeId }, 'Destroyed idle room');
   }
 
   async flushAll(): Promise<void> {

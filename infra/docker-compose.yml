@@ -61,49 +61,96 @@ services:
       exit 0
       "
 
-  # Application services (enabled in later phases)
-  # api:
-  #   build:
-  #     context: ..
-  #     dockerfile: apps/api/Dockerfile
-  #   env_file: ../.env
-  #   ports:
-  #     - '4000:4000'
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #
-  # gateway-1:
-  #   build:
-  #     context: ..
-  #     dockerfile: apps/gateway/Dockerfile
-  #   env_file: ../.env
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #
-  # worker:
-  #   build:
-  #     context: ..
-  #     dockerfile: apps/worker/Dockerfile
-  #   env_file: ../.env
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #
-  # web:
-  #   build:
-  #     context: ..
-  #     dockerfile: apps/web/Dockerfile
-  #   env_file: ../.env
-  #   ports:
-  #     - '3000:3000'
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      API_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-collabdocs}:${POSTGRES_PASSWORD:-collabdocs_dev_password}@postgres:5432/${POSTGRES_DB:-collabdocs}
+      REDIS_URL: redis://redis:6379
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      WS_PUBLIC_URL: ${WS_PUBLIC_URL:-ws://localhost:8080/ws}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-access-secret-change-me-at-least-32-chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret-change-me-at-least-32-chars}
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
+    ports:
+      - '4000:4000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway-1:
+    build:
+      context: ..
+      dockerfile: apps/gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GATEWAY_PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-collabdocs}:${POSTGRES_PASSWORD:-collabdocs_dev_password}@postgres:5432/${POSTGRES_DB:-collabdocs}
+      REDIS_URL: redis://redis:6379
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway-2:
+    build:
+      context: ..
+      dockerfile: apps/gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GATEWAY_PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-collabdocs}:${POSTGRES_PASSWORD:-collabdocs_dev_password}@postgres:5432/${POSTGRES_DB:-collabdocs}
+      REDIS_URL: redis://redis:6379
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway-3:
+    build:
+      context: ..
+      dockerfile: apps/gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GATEWAY_PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-collabdocs}:${POSTGRES_PASSWORD:-collabdocs_dev_password}@postgres:5432/${POSTGRES_DB:-collabdocs}
+      REDIS_URL: redis://redis:6379
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - gateway-1
+      - gateway-2
+      - gateway-3
 
 volumes:
   postgres_data:
