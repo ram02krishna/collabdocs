@@ -1,0 +1,94 @@
+'use client';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePathname, useRouter } from 'next/navigation';
+import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
+import { api, ApiClientError, type ApiUser } from '@/lib/api';
+
+interface AuthContextValue {
+  user: ApiUser | null;
+  isLoading: boolean;
+  login: (input: { email: string; password: string }) => Promise<ApiUser>;
+  register: (input: { email: string; name: string; password: string }) => Promise<ApiUser>;
+  logout: () => Promise<void>;
+  refetchUser: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const PUBLIC_ROUTES = ['/login', '/register'];
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const isPublic = PUBLIC_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => {
+      const res = await api.me();
+      return res.user;
+    },
+    retry: false,
+    enabled: !isPublic,
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    if (!isPublic && error instanceof ApiClientError && error.status === 401) {
+      router.replace('/login');
+    }
+  }, [error, isPublic, router]);
+
+  const login = useCallback(
+    async (input: { email: string; password: string }) => {
+      const res = await api.login(input);
+      queryClient.setQueryData(['auth', 'me'], res.user);
+      return res.user;
+    },
+    [queryClient],
+  );
+
+  const register = useCallback(
+    async (input: { email: string; name: string; password: string }) => {
+      const res = await api.register(input);
+      queryClient.setQueryData(['auth', 'me'], res.user);
+      return res.user;
+    },
+    [queryClient],
+  );
+
+  const logout = useCallback(async () => {
+    await api.logout();
+    queryClient.clear();
+    router.replace('/login');
+  }, [queryClient, router]);
+
+  const refetchUser = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user: data ?? null,
+        isLoading: isPublic ? false : isLoading,
+        login,
+        register,
+        logout,
+        refetchUser,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return ctx;
+}

@@ -24,13 +24,6 @@ export function createLogger(options: CreateLoggerOptions): Logger {
     },
   };
 
-  if (options.pretty) {
-    pinoOptions.transport = {
-      target: 'pino-pretty',
-      options: { colorize: true, translateTime: 'SYS:standard' },
-    };
-  }
-
   return pino(pinoOptions);
 }
 
