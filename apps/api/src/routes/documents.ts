@@ -1,10 +1,14 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
+import * as Y from 'yjs';
 import { z } from 'zod';
 import {
+  appendUpdate,
   docPermissions,
+  docVersions,
   documents,
   getEffectiveRole,
+  loadDocState,
   shareLinks,
   users,
   workspaceMembers,
@@ -13,8 +17,10 @@ import {
 import {
   AppError,
   docTypeSchema,
+  extractPlainTextFromYDoc,
   hasAtLeastRole,
   publishControlEvent,
+  restoreDocContentFromState,
   roleSchema,
   type PubSub,
   type Role,
@@ -28,6 +34,11 @@ import { validateBody, validateParams } from '../middleware/validate.js';
 const docIdParam = z.object({ id: z.string().uuid() });
 const docPermParam = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
 const docShareLinkParam = z.object({ id: z.string().uuid(), linkId: z.string().uuid() });
+const docVersionParam = z.object({ id: z.string().uuid(), vid: z.string().uuid() });
+
+const createVersionSchema = z.object({
+  label: z.string().trim().min(1).max(100),
+});
 
 const createDocSchema = z.object({
   workspaceId: z.string().uuid(),
@@ -626,6 +637,190 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       const url = `${config.WS_PUBLIC_URL}?doc=${encodeURIComponent(id)}&ticket=${encodeURIComponent(ticket)}`;
       res.status(201).json({ ticket, url, role });
+    }),
+  );
+
+  // Version history
+  router.get(
+    '/:id/versions',
+    validateParams(docIdParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      await requireDocRole(user.id, id, 'viewer');
+
+      const versions = await db
+        .select({
+          id: docVersions.id,
+          docId: docVersions.docId,
+          kind: docVersions.kind,
+          label: docVersions.label,
+          createdBy: docVersions.createdBy,
+          createdAt: docVersions.createdAt,
+        })
+        .from(docVersions)
+        .where(eq(docVersions.docId, id))
+        .orderBy(desc(docVersions.createdAt))
+        .limit(100);
+
+      res.status(200).json({ versions });
+    }),
+  );
+
+  router.get(
+    '/:id/versions/:vid',
+    validateParams(docVersionParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id, vid } = req.params as z.infer<typeof docVersionParam>;
+      await requireDocRole(user.id, id, 'viewer');
+
+      const [version] = await db
+        .select()
+        .from(docVersions)
+        .where(and(eq(docVersions.id, vid), eq(docVersions.docId, id)))
+        .limit(1);
+
+      if (!version) {
+        throw AppError.notFound('Version not found');
+      }
+
+      const previewDoc = new Y.Doc();
+      let plainText = '';
+      try {
+        Y.applyUpdate(previewDoc, version.state);
+        plainText = extractPlainTextFromYDoc(previewDoc);
+      } finally {
+        previewDoc.destroy();
+      }
+
+      res.status(200).json({
+        version: {
+          id: version.id,
+          docId: version.docId,
+          kind: version.kind,
+          label: version.label,
+          createdBy: version.createdBy,
+          createdAt: version.createdAt,
+          stateBase64: Buffer.from(version.state).toString('base64'),
+          plainText,
+        },
+      });
+    }),
+  );
+
+  router.post(
+    '/:id/versions',
+    validateParams(docIdParam),
+    validateBody(createVersionSchema),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      const body = req.body as z.infer<typeof createVersionSchema>;
+      await requireDocRole(user.id, id, 'editor');
+
+      const docState = await loadDocState(db, id);
+      const ydoc = new Y.Doc();
+      let encodedState: Uint8Array;
+      try {
+        if (docState.snapshot) {
+          Y.applyUpdate(ydoc, docState.snapshot);
+        }
+        for (const u of docState.updates) {
+          Y.applyUpdate(ydoc, u);
+        }
+        encodedState = Y.encodeStateAsUpdate(ydoc);
+      } finally {
+        ydoc.destroy();
+      }
+
+      const [created] = await db
+        .insert(docVersions)
+        .values({
+          docId: id,
+          kind: 'manual',
+          label: body.label,
+          state: encodedState,
+          createdBy: user.id,
+        })
+        .returning({
+          id: docVersions.id,
+          docId: docVersions.docId,
+          kind: docVersions.kind,
+          label: docVersions.label,
+          createdBy: docVersions.createdBy,
+          createdAt: docVersions.createdAt,
+        });
+
+      res.status(201).json({ version: created });
+    }),
+  );
+
+  router.post(
+    '/:id/versions/:vid/restore',
+    validateParams(docVersionParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id, vid } = req.params as z.infer<typeof docVersionParam>;
+      await requireDocRole(user.id, id, 'editor');
+
+      const [version] = await db
+        .select()
+        .from(docVersions)
+        .where(and(eq(docVersions.id, vid), eq(docVersions.docId, id)))
+        .limit(1);
+
+      if (!version) {
+        throw AppError.notFound('Version not found');
+      }
+
+      const stateBase64 = Buffer.from(version.state).toString('base64');
+
+      if (config.GATEWAY_INTERNAL_URL) {
+        const gwRes = await fetch(
+          `${config.GATEWAY_INTERNAL_URL}/internal/docs/${encodeURIComponent(id)}/restore`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-internal-secret': config.WS_TICKET_SECRET,
+            },
+            body: JSON.stringify({ stateBase64, userId: user.id }),
+          },
+        );
+        if (!gwRes.ok) {
+          throw AppError.internal('Gateway restore failed');
+        }
+      } else {
+        const docState = await loadDocState(db, id);
+        const liveDoc = new Y.Doc();
+        let forwardUpdate: Uint8Array | null = null;
+        try {
+          if (docState.snapshot) {
+            Y.applyUpdate(liveDoc, docState.snapshot);
+          }
+          for (const u of docState.updates) {
+            Y.applyUpdate(liveDoc, u);
+          }
+          liveDoc.on('update', (u: Uint8Array) => {
+            forwardUpdate = u;
+          });
+          restoreDocContentFromState(liveDoc, version.state, 'restore');
+        } finally {
+          liveDoc.destroy();
+        }
+        if (forwardUpdate) {
+          await appendUpdate(db, id, forwardUpdate, user.id);
+        }
+      }
+
+      await publishControlEvent(pubsub, {
+        type: 'doc_restored',
+        docId: id,
+        versionId: vid,
+      });
+
+      res.status(200).json({ ok: true, versionId: vid });
     }),
   );
 

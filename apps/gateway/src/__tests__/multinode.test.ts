@@ -21,13 +21,13 @@ import {
   type DbClient,
 } from '@collabdocs/db';
 import {
-  RedisPubSub,
   WS_CLOSE_CODE,
   WS_MESSAGE_TYPE,
   createLogger,
   publishControlEvent,
   type Role,
 } from '@collabdocs/shared';
+import { RedisPubSub } from '@collabdocs/shared/redis';
 import { createGatewayServer } from '../server.js';
 import { RedisTicketStore } from '../ticketStore.js';
 

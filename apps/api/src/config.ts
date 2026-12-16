@@ -12,6 +12,7 @@ export const apiConfigSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(16),
   WS_TICKET_SECRET: z.string().min(16),
   REDIS_URL: z.string().optional(),
+  GATEWAY_INTERNAL_URL: z.string().url().optional(),
 });
 
 export type ApiConfig = z.infer<typeof apiConfigSchema>;

@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./redis": {
+      "types": "./dist/redisPubsub.d.ts",
+      "default": "./dist/redisPubsub.js"
     }
   },
   "scripts": {
@@ -20,6 +24,7 @@
   "dependencies": {
     "ioredis": "^5.5.0",
     "pino": "^9.6.0",
+    "yjs": "^13.6.24",
     "zod": "^3.24.2"
   },
   "devDependencies": {
