@@ -1,14 +1,17 @@
 import http from 'node:http';
-import type { Gauge } from 'prom-client';
+import { Counter, type Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { z } from 'zod';
 import type { DocStore } from '@collabdocs/db';
 import { AppError, WS_CLOSE_CODE, type Logger, type PubSub, type Role } from '@collabdocs/shared';
+import { MemoryUserRateLimiter, TokenBucket, type UserRateLimiter } from './rateLimit.js';
 import { RoomManager, type RoomConnection } from './roomManager.js';
 import { verifyGatewayTicket } from './ticketAuth.js';
 import { MemoryTicketStore, type TicketStore } from './ticketStore.js';
 
 export const MAX_WS_PAYLOAD_BYTES = 1024 * 1024; // 1 MB
+export const DEFAULT_MAX_BUFFERED_BYTES = 4 * 1024 * 1024; // 4 MB
+export const DEFAULT_SLOW_CONSUMER_MS = 10_000; // 10 s
 
 export interface GatewayServerOptions {
   wsTicketSecret: string;
@@ -17,12 +20,22 @@ export interface GatewayServerOptions {
   ticketStore?: TicketStore;
   docStore?: DocStore;
   pubsub?: PubSub;
+  userRateLimiter?: UserRateLimiter;
   resolveRole?: (userId: string, docId: string) => Promise<Role | null>;
   roomGracePeriodMs?: number;
   batchWindowMs?: number;
   maxDocBytes?: number;
+  maxConnectionsPerDoc?: number;
+  maxConnectionsPerUser?: number;
+  connRatePerSec?: number;
+  connBurst?: number;
+  maxRateViolations?: number;
+  maxBufferedBytes?: number;
+  slowConsumerMs?: number;
+  backpressureCheckIntervalMs?: number;
   heartbeatIntervalMs?: number;
   persistQueueGauge?: Gauge<string>;
+  slowConsumerCounter?: Counter<string>;
 }
 
 export interface GatewayServer {
@@ -36,6 +49,23 @@ export interface GatewayServer {
 export function createGatewayServer(options: GatewayServerOptions): GatewayServer {
   const { wsTicketSecret, logger } = options;
   const ticketStore = options.ticketStore ?? new MemoryTicketStore();
+  const userRateLimiter = options.userRateLimiter ?? new MemoryUserRateLimiter();
+  const maxConnectionsPerUser = options.maxConnectionsPerUser ?? 20;
+  const connRatePerSec = options.connRatePerSec ?? 200;
+  const connBurst = options.connBurst ?? 400;
+  const maxRateViolations = options.maxRateViolations ?? 10;
+  const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
+  const slowConsumerMs = options.slowConsumerMs ?? DEFAULT_SLOW_CONSUMER_MS;
+  const backpressureCheckIntervalMs = options.backpressureCheckIntervalMs ?? 1000;
+
+  const slowConsumerCounter =
+    options.slowConsumerCounter ??
+    new Counter({
+      name: 'collabdocs_gateway_slow_consumer_closes_total',
+      help: 'Total WebSocket connections closed due to sustained slow-consumer backpressure',
+      registers: [],
+    });
+
   const roomManager = new RoomManager({
     logger,
     nodeId: options.nodeId,
@@ -45,6 +75,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     roomGracePeriodMs: options.roomGracePeriodMs,
     batchWindowMs: options.batchWindowMs,
     maxDocBytes: options.maxDocBytes,
+    maxConnectionsPerDoc: options.maxConnectionsPerDoc,
     persistQueueGauge: options.persistQueueGauge,
   });
 
@@ -113,6 +144,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   });
 
   const allConnections = new Set<RoomConnection>();
+  const userConnectionCounts = new Map<string, number>();
 
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000;
   const heartbeatTimer = setInterval(() => {
@@ -129,6 +161,31 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     }
   }, heartbeatIntervalMs);
 
+  const backpressureTimer = setInterval(() => {
+    const now = Date.now();
+    for (const conn of allConnections) {
+      if (conn.ws.readyState !== conn.ws.OPEN) continue;
+      if (conn.ws.bufferedAmount > maxBufferedBytes) {
+        if (conn.highBufferSince === null || conn.highBufferSince === undefined) {
+          conn.highBufferSince = now;
+        } else if (now - conn.highBufferSince >= slowConsumerMs) {
+          logger.warn(
+            {
+              docId: conn.docId,
+              userId: conn.userId,
+              bufferedAmount: conn.ws.bufferedAmount,
+            },
+            'Closing slow-consumer WebSocket connection (1013)',
+          );
+          slowConsumerCounter.inc();
+          conn.ws.close(WS_CLOSE_CODE.SLOW_CONSUMER, 'Slow consumer backpressure');
+        }
+      } else {
+        conn.highBufferSince = null;
+      }
+    }
+  }, backpressureCheckIntervalMs);
+
   httpServer.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url ?? '/', 'http://localhost');
     if (reqUrl.pathname !== '/ws') {
@@ -141,7 +198,6 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     const ticket = reqUrl.searchParams.get('ticket') ?? '';
 
     wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
-      // Buffer frames synchronously until ticket auth AND room state loading complete.
       const earlyFrames: Array<{ data: RawData; isBinary: boolean }> = [];
       let closedEarly = false;
       const onEarlyMessage = (data: RawData, isBinary: boolean) => {
@@ -180,6 +236,16 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           return;
         }
 
+        const currentUserConns = userConnectionCounts.get(verified.userId) ?? 0;
+        if (currentUserConns >= maxConnectionsPerUser) {
+          logger.warn(
+            { userId: verified.userId, docId: verified.docId, count: currentUserConns },
+            'Per-user WebSocket connection cap exceeded',
+          );
+          ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'Too many open connections for user');
+          return;
+        }
+
         const conn: RoomConnection = {
           ws,
           userId: verified.userId,
@@ -187,6 +253,9 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           role: verified.role,
           missedPongs: 0,
           awarenessClientId: null,
+          tokenBucket: new TokenBucket(connRatePerSec, connBurst),
+          rateViolations: 0,
+          highBufferSince: null,
         };
 
         const room = await roomManager.addConnection(conn);
@@ -197,21 +266,73 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           return;
         }
 
+        userConnectionCounts.set(conn.userId, currentUserConns + 1);
+        allConnections.add(conn);
+
+        let msgChain: Promise<void> = Promise.resolve();
+
+        const processBytes = (bytes: Uint8Array) => {
+          roomManager.handleMessage(conn, bytes);
+        };
+
         const dispatchBinaryFrame = (data: RawData, isBinary: boolean) => {
           if (!isBinary) return;
+
+          if (conn.tokenBucket && !conn.tokenBucket.consume(1)) {
+            conn.rateViolations = (conn.rateViolations ?? 0) + 1;
+            if (conn.rateViolations >= maxRateViolations) {
+              logger.warn(
+                { docId: conn.docId, userId: conn.userId, violations: conn.rateViolations },
+                'Closing connection for exceeding per-connection rate limit (4408)',
+              );
+              ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'Rate limit exceeded');
+            }
+            return;
+          }
+
           const bytes =
             data instanceof ArrayBuffer
               ? new Uint8Array(data)
               : Array.isArray(data)
                 ? new Uint8Array(Buffer.concat(data))
                 : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          roomManager.handleMessage(conn, bytes);
+
+          const allowedOrPromise = userRateLimiter.consume(conn.userId);
+          if (typeof allowedOrPromise === 'boolean') {
+            if (!allowedOrPromise) {
+              conn.rateViolations = (conn.rateViolations ?? 0) + 1;
+              if (conn.rateViolations >= maxRateViolations) {
+                logger.warn(
+                  { docId: conn.docId, userId: conn.userId },
+                  'Closing connection for exceeding per-user rate limit (4408)',
+                );
+                ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
+              }
+              return;
+            }
+            processBytes(bytes);
+            return;
+          }
+
+          msgChain = msgChain.then(async () => {
+            const allowed = await allowedOrPromise;
+            if (!allowed) {
+              conn.rateViolations = (conn.rateViolations ?? 0) + 1;
+              if (conn.rateViolations >= maxRateViolations && ws.readyState === ws.OPEN) {
+                logger.warn(
+                  { docId: conn.docId, userId: conn.userId },
+                  'Closing connection for exceeding per-user rate limit (4408)',
+                );
+                ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
+              }
+              return;
+            }
+            processBytes(bytes);
+          });
         };
 
         ws.off('message', onEarlyMessage);
         ws.off('close', onEarlyClose);
-
-        allConnections.add(conn);
 
         for (const frame of earlyFrames) {
           dispatchBinaryFrame(frame.data, frame.isBinary);
@@ -225,6 +346,12 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
         ws.on('close', () => {
           allConnections.delete(conn);
+          const remaining = (userConnectionCounts.get(conn.userId) ?? 1) - 1;
+          if (remaining <= 0) {
+            userConnectionCounts.delete(conn.userId);
+          } else {
+            userConnectionCounts.set(conn.userId, remaining);
+          }
           roomManager.removeConnection(conn);
         });
 
@@ -249,6 +376,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       }),
     close: async () => {
       clearInterval(heartbeatTimer);
+      clearInterval(backpressureTimer);
       await roomManager.closeAll(WS_CLOSE_CODE.GOING_AWAY, 'Server shutting down');
       await new Promise<void>((resolve) => {
         wss.close(() => {
