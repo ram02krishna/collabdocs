@@ -1,0 +1,21 @@
+import { z } from 'zod';
+import { loadConfig } from '@collabdocs/shared';
+
+export const apiConfigSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  LOG_LEVEL: z.string().default('info'),
+  API_PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().url(),
+  WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
+  WS_PUBLIC_URL: z.string().default('ws://localhost:4001/ws'),
+  JWT_ACCESS_SECRET: z.string().min(16),
+  JWT_REFRESH_SECRET: z.string().min(16),
+  WS_TICKET_SECRET: z.string().min(16),
+  REDIS_URL: z.string().optional(),
+});
+
+export type ApiConfig = z.infer<typeof apiConfigSchema>;
+
+export function loadApiConfig(env: Record<string, string | undefined> = process.env): ApiConfig {
+  return loadConfig(apiConfigSchema, env);
+}
