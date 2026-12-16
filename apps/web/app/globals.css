@@ -5,3 +5,88 @@
 body {
   @apply bg-white text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
 }
+
+.collab-editor .tiptap {
+  @apply min-h-[320px] outline-none leading-relaxed;
+}
+
+.collab-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  @apply pointer-events-none float-left h-0 text-slate-400;
+}
+
+.collab-editor .tiptap h1 {
+  @apply mt-6 mb-3 text-2xl font-bold;
+}
+
+.collab-editor .tiptap h2 {
+  @apply mt-5 mb-2 text-xl font-semibold;
+}
+
+.collab-editor .tiptap h3 {
+  @apply mt-4 mb-2 text-lg font-semibold;
+}
+
+.collab-editor .tiptap ul {
+  @apply my-2 list-disc pl-6;
+}
+
+.collab-editor .tiptap ol {
+  @apply my-2 list-decimal pl-6;
+}
+
+.collab-editor .tiptap ul[data-type='taskList'] {
+  @apply list-none pl-1;
+}
+
+.collab-editor .tiptap ul[data-type='taskList'] li {
+  @apply flex items-start gap-2 my-1;
+}
+
+.collab-editor .tiptap ul[data-type='taskList'] li > label {
+  @apply mt-1 select-none;
+}
+
+.collab-editor .tiptap blockquote {
+  @apply my-3 border-l-4 border-slate-300 pl-4 italic text-slate-600 dark:border-slate-700 dark:text-slate-400;
+}
+
+.collab-editor .tiptap pre {
+  @apply my-3 overflow-x-auto rounded-lg bg-slate-900 p-4 font-mono text-sm text-slate-100;
+}
+
+.collab-editor .tiptap code {
+  @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-sm dark:bg-slate-800;
+}
+
+.collab-editor .tiptap pre code {
+  @apply bg-transparent p-0;
+}
+
+.collab-editor .tiptap a {
+  @apply text-blue-600 underline dark:text-blue-400;
+}
+
+.collaboration-carets__caret {
+  border-left: 2px solid #2563eb;
+  border-right: 2px solid #2563eb;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+  position: relative;
+  word-break: normal;
+}
+
+.collaboration-carets__label {
+  border-radius: 4px 4px 4px 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  left: -1px;
+  line-height: 1;
+  padding: 2px 5px;
+  position: absolute;
+  top: -1.4em;
+  user-select: none;
+  white-space: nowrap;
+}
