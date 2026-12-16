@@ -93,6 +93,17 @@ export const commentSchema = z.object({
 });
 export type ApiComment = z.infer<typeof commentSchema>;
 
+export const searchResultSchema = z.object({
+  id: z.string().uuid(),
+  workspaceId: z.string().uuid(),
+  title: z.string(),
+  type: docTypeSchema,
+  updatedAt: z.string(),
+  rank: z.number(),
+  snippet: z.string(),
+});
+export type ApiSearchResult = z.infer<typeof searchResultSchema>;
+
 const apiErrorBodySchema = z.object({
   error: z.object({
     code: z.string(),
@@ -404,4 +415,9 @@ export const api = {
         schema: z.object({ comment: commentSchema }),
       },
     ),
+
+  search: (q: string) =>
+    apiRequest(`/api/search?q=${encodeURIComponent(q)}`, {
+      schema: z.object({ results: z.array(searchResultSchema) }),
+    }),
 };

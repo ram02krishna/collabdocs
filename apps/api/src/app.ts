@@ -15,6 +15,7 @@ import { createErrorHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createShareLinksRouter } from './routes/shareLinks.js';
+import { createSearchRouter } from './routes/search.js';
 import { createUploadsRouter } from './routes/uploads.js';
 import { createWorkspacesRouter } from './routes/workspaces.js';
 
@@ -104,6 +105,7 @@ export function createApp(deps: CreateAppDeps): Application {
     }),
   );
   app.use('/api/share-links', createShareLinksRouter(db, pubsub, requireAuth));
+  app.use('/api/search', createSearchRouter(db, requireAuth));
   app.use('/api/uploads', createUploadsRouter(db, storage, requireAuth));
 
   app.use((_req, _res, next) => {

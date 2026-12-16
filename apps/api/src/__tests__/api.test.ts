@@ -1,7 +1,8 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDb, runMigrations, type DbClient } from '@collabdocs/db';
+import { eq, sql } from 'drizzle-orm';
+import { createDb, documents, runMigrations, type DbClient } from '@collabdocs/db';
 import { MemoryPubSub, controlChannel, createLogger, type Role } from '@collabdocs/shared';
 import { createApp } from '../app.js';
 import type { ApiConfig } from '../config.js';
@@ -462,5 +463,57 @@ describe('apps/api integration (Testcontainers + supertest)', () => {
       .set(CSRF);
     expect(resolveRes.status).toBe(200);
     expect(resolveRes.body.comment.resolvedAt).toBeTruthy();
+  });
+
+  it('scopes GET /api/search?q= strictly to accessible, non-deleted documents', async () => {
+    const alice = await registerUser('search-alice@collabdocs.dev', 'Search Alice');
+    const bob = await registerUser('search-bob@collabdocs.dev', 'Search Bob');
+
+    const wsRes = await alice.agent.get('/api/workspaces');
+    const workspaceId = wsRes.body.workspaces[0].id as string;
+
+    const matchDocRes = await alice.agent
+      .post('/api/docs')
+      .set(CSRF)
+      .send({ workspaceId, title: 'Quantum Architecture Roadmap' });
+    const matchDocId = matchDocRes.body.document.id as string;
+
+    // Simulate worker updating plainText + tsvector search column
+    await dbClient.db
+      .update(documents)
+      .set({
+        plainText: 'Microservices crdt convergence latency budget details',
+        search: sql`to_tsvector('english', coalesce(${documents.title}, '') || ' Microservices crdt convergence latency budget details')`,
+      })
+      .where(eq(documents.id, matchDocId));
+
+    const deletedDocRes = await alice.agent
+      .post('/api/docs')
+      .set(CSRF)
+      .send({ workspaceId, title: 'Deleted Convergence Notes' });
+    await alice.agent.delete(`/api/docs/${deletedDocRes.body.document.id as string}`).set(CSRF);
+
+    // Alice finds her accessible doc by body keyword
+    const aliceSearch = await alice.agent.get('/api/search?q=convergence');
+    expect(aliceSearch.status).toBe(200);
+    expect(aliceSearch.body.results).toHaveLength(1);
+    expect(aliceSearch.body.results[0].id).toBe(matchDocId);
+    expect(aliceSearch.body.results[0].snippet).toContain('convergence');
+
+    // Bob (no access) must get zero results for the same query
+    const bobBefore = await bob.agent.get('/api/search?q=convergence');
+    expect(bobBefore.status).toBe(200);
+    expect(bobBefore.body.results).toHaveLength(0);
+
+    // Grant Bob viewer permission -> now he can find it
+    await alice.agent
+      .post(`/api/docs/${matchDocId}/permissions`)
+      .set(CSRF)
+      .send({ userId: bob.user.id, role: 'viewer' });
+
+    const bobAfter = await bob.agent.get('/api/search?q=convergence');
+    expect(bobAfter.status).toBe(200);
+    expect(bobAfter.body.results).toHaveLength(1);
+    expect(bobAfter.body.results[0].id).toBe(matchDocId);
   });
 });

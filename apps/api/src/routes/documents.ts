@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import * as Y from 'yjs';
 import { z } from 'zod';
@@ -259,6 +259,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
           title: body.title,
           type: body.type,
           createdBy: user.id,
+          search: sql`to_tsvector('english', ${body.title})`,
         })
         .returning({
           id: documents.id,
@@ -316,7 +317,12 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const [updated] = await db
         .update(documents)
         .set({
-          ...(body.title !== undefined ? { title: body.title } : {}),
+          ...(body.title !== undefined
+            ? {
+                title: body.title,
+                search: sql`to_tsvector('english', ${body.title} || ' ' || coalesce(${documents.plainText}, ''))`,
+              }
+            : {}),
           ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
           updatedAt: new Date(),
         })
