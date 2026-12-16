@@ -1,5 +1,6 @@
 import { PostgresDocStore, createDb, getEffectiveRole } from '@collabdocs/db';
-import { MemoryPubSub, RedisPubSub, createLogger } from '@collabdocs/shared';
+import { MemoryPubSub, createLogger } from '@collabdocs/shared';
+import { RedisPubSub } from '@collabdocs/shared/redis';
 import { loadGatewayConfig } from './config.js';
 import { MemoryDocStore } from './docStore.js';
 import { createGatewayServer } from './server.js';

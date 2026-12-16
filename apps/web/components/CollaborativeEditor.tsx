@@ -8,11 +8,13 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { History } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
-import { useToast } from './ToastProvider';
 import { EditorToolbar } from './EditorToolbar';
+import { HistoryDrawer } from './HistoryDrawer';
+import { useToast } from './ToastProvider';
 
 interface OnlineUser {
   clientId: number;
@@ -52,6 +54,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [status, setStatus] = useState<CollabStatus>(provider.status);
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     const syncOnlineUsers = () => {
@@ -195,6 +198,15 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
               Read-only ({effectiveRole})
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <History className="h-3.5 w-3.5" />
+            History
+          </button>
         </div>
       </div>
 
@@ -204,6 +216,13 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         <h1 className="mb-6 text-3xl font-bold tracking-tight">{title}</h1>
         <EditorContent editor={editor} className="collab-editor min-h-[360px] focus:outline-none" />
       </div>
+
+      <HistoryDrawer
+        docId={docId}
+        canEdit={canEdit}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+      />
     </div>
   );
 }

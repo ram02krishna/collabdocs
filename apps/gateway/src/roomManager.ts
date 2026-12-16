@@ -20,6 +20,7 @@ import {
   canEditRole,
   controlChannel,
   docChannel,
+  restoreDocContentFromState,
   wsControlEventSchema,
   type Logger,
   type PubSub,
@@ -622,6 +623,14 @@ export class RoomManager {
 
   async flushAll(): Promise<void> {
     await Promise.all(Array.from(this.rooms.values()).map((room) => room.persistence.flush()));
+  }
+
+  async restoreDocument(docId: string, versionState: Uint8Array, userId?: string): Promise<void> {
+    const room = this.getOrCreateRoom(docId);
+    await room.readyPromise;
+    restoreDocContentFromState(room.doc, versionState, userId ? { userId } : 'restore-forward');
+    await room.persistence.flush();
+    this.logger.info({ docId, userId }, 'Restored document forward via transaction');
   }
 
   async closeAll(

@@ -54,3 +54,12 @@ All state-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` r
 | `POST`   | `/api/docs/:id/share-links`         | Owner         | Create a share link (returns raw token once)           |
 | `DELETE` | `/api/docs/:id/share-links/:linkId` | Owner         | Revoke a share link                                    |
 | `POST`   | `/api/share-links/:token/redeem`    | Authenticated | Redeem a valid share link to gain `doc_permissions`    |
+
+## Version History
+
+| Method | Path                                  | Min Role | Description                                                 |
+| ------ | ------------------------------------- | -------- | ----------------------------------------------------------- |
+| `GET`  | `/api/docs/:id/versions`              | Viewer   | List auto and manual document versions                      |
+| `GET`  | `/api/docs/:id/versions/:vid`         | Viewer   | Fetch version state (`stateBase64`) and `plainText` preview |
+| `POST` | `/api/docs/:id/versions`              | Editor   | Snapshot current document state as a named manual version   |
+| `POST` | `/api/docs/:id/versions/:vid/restore` | Editor   | Restore version forward onto live gateway room / document   |

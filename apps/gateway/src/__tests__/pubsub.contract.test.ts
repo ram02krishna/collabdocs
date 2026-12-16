@@ -1,6 +1,7 @@
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MemoryPubSub, RedisPubSub, type PubSub } from '@collabdocs/shared';
+import { MemoryPubSub, type PubSub } from '@collabdocs/shared';
+import { RedisPubSub } from '@collabdocs/shared/redis';
 
 describe('PubSub contract suite (MemoryPubSub and RedisPubSub)', () => {
   let redisContainer: StartedTestContainer;

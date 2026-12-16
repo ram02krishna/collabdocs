@@ -38,6 +38,22 @@ export const wsTicketSchema = z.object({
 });
 export type WsTicketResponse = z.infer<typeof wsTicketSchema>;
 
+export const versionSummarySchema = z.object({
+  id: z.string().uuid(),
+  docId: z.string().uuid(),
+  kind: z.enum(['auto', 'manual']),
+  label: z.string().nullable(),
+  createdBy: z.string().uuid().nullable(),
+  createdAt: z.string(),
+});
+export type ApiVersionSummary = z.infer<typeof versionSummarySchema>;
+
+export const versionDetailSchema = versionSummarySchema.extend({
+  stateBase64: z.string(),
+  plainText: z.string(),
+});
+export type ApiVersionDetail = z.infer<typeof versionDetailSchema>;
+
 const apiErrorBodySchema = z.object({
   error: z.object({
     code: z.string(),
@@ -223,4 +239,27 @@ export const api = {
       method: 'POST',
       schema: wsTicketSchema,
     }),
+
+  listVersions: (docId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/versions`, {
+      schema: z.object({ versions: z.array(versionSummarySchema) }),
+    }),
+  getVersion: (docId: string, versionId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/versions/${encodeURIComponent(versionId)}`, {
+      schema: z.object({ version: versionDetailSchema }),
+    }),
+  createVersion: (docId: string, input: { label: string }) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/versions`, {
+      method: 'POST',
+      body: input,
+      schema: z.object({ version: versionSummarySchema }),
+    }),
+  restoreVersion: (docId: string, versionId: string) =>
+    apiRequest(
+      `/api/docs/${encodeURIComponent(docId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      {
+        method: 'POST',
+        schema: z.object({ ok: z.boolean(), versionId: z.string().uuid() }),
+      },
+    ),
 };

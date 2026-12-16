@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import { z } from 'zod';
 import type { DocStore } from '@collabdocs/db';
 import { AppError, WS_CLOSE_CODE, type Logger, type PubSub, type Role } from '@collabdocs/shared';
 import { RoomManager, type RoomConnection } from './roomManager.js';
@@ -47,12 +48,61 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     persistQueueGauge: options.persistQueueGauge,
   });
 
+  const restoreBodySchema = z.object({
+    stateBase64: z.string().min(1),
+    userId: z.string().uuid().optional(),
+  });
+
   const httpServer = http.createServer((req, res) => {
-    if (req.url === '/healthz') {
+    const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (reqUrl.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
+
+    const restoreMatch = /^\/internal\/docs\/([0-9a-f-]+)\/restore$/i.exec(reqUrl.pathname);
+    if (req.method === 'POST' && restoreMatch) {
+      if (req.headers['x-internal-secret'] !== wsTicketSecret) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Forbidden' }));
+        return;
+      }
+
+      const docId = restoreMatch[1]!;
+      const chunks: Buffer[] = [];
+      let total = 0;
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total <= 25 * 1024 * 1024) {
+          chunks.push(chunk);
+        }
+      });
+      req.on('end', () => {
+        void (async () => {
+          try {
+            const parsed = restoreBodySchema.safeParse(
+              JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            );
+            if (!parsed.success) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Invalid restore payload' }));
+              return;
+            }
+            const stateBytes = new Uint8Array(Buffer.from(parsed.data.stateBase64, 'base64'));
+            await roomManager.restoreDocument(docId, stateBytes, parsed.data.userId);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            logger.error({ err, docId }, 'Internal restore failed');
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Internal restore failed' }));
+          }
+        })();
+      });
+      return;
+    }
+
     res.writeHead(404);
     res.end();
   });
