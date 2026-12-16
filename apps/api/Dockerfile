@@ -1,0 +1,31 @@
+FROM node:22-alpine AS base
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/db/package.json packages/db/package.json
+COPY apps/api/package.json apps/api/package.json
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/shared packages/shared
+COPY packages/db packages/db
+COPY apps/api apps/api
+RUN pnpm --filter @collabdocs/shared build && \
+    pnpm --filter @collabdocs/db build && \
+    pnpm --filter @collabdocs/api build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+RUN addgroup -S app && adduser -S app -G app
+COPY --from=build --chown=app:app /app/node_modules ./node_modules
+COPY --from=build --chown=app:app /app/packages/shared ./packages/shared
+COPY --from=build --chown=app:app /app/packages/db ./packages/db
+COPY --from=build --chown=app:app /app/apps/api ./apps/api
+USER app
+EXPOSE 4000
+CMD ["node", "apps/api/dist/index.js"]
