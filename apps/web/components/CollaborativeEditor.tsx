@@ -8,12 +8,14 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { History } from 'lucide-react';
+import { History, Share2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
+import { isAllowedLinkUri } from '@/lib/collab/sanitize';
 import { EditorToolbar } from './EditorToolbar';
 import { HistoryDrawer } from './HistoryDrawer';
+import { ShareDialog } from './ShareDialog';
 import { useToast } from './ToastProvider';
 
 interface OnlineUser {
@@ -55,6 +57,8 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [revokedReason, setRevokedReason] = useState<string | null>(null);
 
   useEffect(() => {
     const syncOnlineUsers = () => {
@@ -83,11 +87,15 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         setEffectiveRole(event.role);
         notify(`Your role was updated to ${event.role}`, 'info');
       } else if (event.type === 'doc_deleted') {
+        setRevokedReason('This document was deleted.');
         notify('This document was deleted', 'error');
+      } else if (event.type === 'access_revoked' && event.userId === user.id) {
+        setRevokedReason('Your access to this document was revoked.');
       }
     });
-    const unsubClosed = provider.on('closed', ({ code }) => {
+    const unsubClosed = provider.on('closed', ({ code, reason }) => {
       if (code === WS_CLOSE_CODE.FORBIDDEN) {
+        setRevokedReason(reason || 'Access to this document was revoked.');
         notify('Access to this document was revoked', 'error');
       }
     });
@@ -119,6 +127,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         Link.configure({
           openOnClick: false,
           protocols: ['http', 'https', 'mailto'],
+          isAllowedUri: (url) => isAllowedLinkUri(url),
         }),
         TaskList,
         TaskItem.configure({
@@ -199,6 +208,17 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
             </span>
           )}
 
+          {effectiveRole === 'owner' && (
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Share
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
@@ -209,6 +229,16 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
           </button>
         </div>
       </div>
+
+      {revokedReason && (
+        <div
+          role="alert"
+          data-testid="revoked-banner"
+          className="border-b border-red-200 bg-red-50 px-6 py-2 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
+        >
+          {revokedReason}
+        </div>
+      )}
 
       <EditorToolbar editor={editor} readOnly={!canEdit} />
 
@@ -223,6 +253,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         open={historyOpen}
         onOpenChange={setHistoryOpen}
       />
+      <ShareDialog docId={docId} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   );
 }

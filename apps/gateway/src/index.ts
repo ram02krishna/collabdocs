@@ -3,6 +3,7 @@ import { MemoryPubSub, createLogger } from '@collabdocs/shared';
 import { RedisPubSub } from '@collabdocs/shared/redis';
 import { loadGatewayConfig } from './config.js';
 import { MemoryDocStore } from './docStore.js';
+import { MemoryUserRateLimiter, RedisUserRateLimiter, type UserRateLimiter } from './rateLimit.js';
 import { createGatewayServer } from './server.js';
 import { MemoryTicketStore, RedisTicketStore, type TicketStore } from './ticketStore.js';
 
@@ -23,6 +24,9 @@ async function main(): Promise<void> {
   const ticketStore: TicketStore = config.REDIS_URL
     ? new RedisTicketStore(config.REDIS_URL, logger)
     : new MemoryTicketStore();
+  const userRateLimiter: UserRateLimiter = config.REDIS_URL
+    ? new RedisUserRateLimiter(config.REDIS_URL, 1000, logger)
+    : new MemoryUserRateLimiter();
 
   const gateway = createGatewayServer({
     wsTicketSecret: config.WS_TICKET_SECRET,
@@ -30,6 +34,7 @@ async function main(): Promise<void> {
     docStore,
     pubsub,
     ticketStore,
+    userRateLimiter,
     resolveRole: dbClient
       ? (userId, docId) => getEffectiveRole(dbClient.db, userId, docId)
       : undefined,
@@ -45,6 +50,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down gateway server');
     await gateway.close();
+    await userRateLimiter.close?.();
     await ticketStore.close?.();
     await redisPubSub?.close();
     await dbClient?.close();

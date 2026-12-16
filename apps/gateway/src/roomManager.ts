@@ -30,6 +30,7 @@ import {
 } from '@collabdocs/shared';
 import { MemoryDocStore } from './docStore.js';
 import { PersistenceQueue } from './persistenceQueue.js';
+import type { TokenBucket } from './rateLimit.js';
 
 export const MAX_SINGLE_UPDATE_BYTES = 1024 * 1024; // 1 MB
 export const MAX_RECONSTRUCTED_DOC_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -41,6 +42,9 @@ export interface RoomConnection {
   role: Role;
   missedPongs: number;
   awarenessClientId: number | null;
+  tokenBucket?: TokenBucket;
+  rateViolations?: number;
+  highBufferSince?: number | null;
 }
 
 export interface Room {
@@ -69,6 +73,7 @@ export interface RoomManagerOptions {
   roomGracePeriodMs?: number;
   batchWindowMs?: number;
   maxDocBytes?: number;
+  maxConnectionsPerDoc?: number;
   persistQueueGauge?: Gauge<string>;
 }
 
@@ -138,6 +143,7 @@ export class RoomManager {
   private readonly roomGracePeriodMs: number;
   private readonly batchWindowMs: number;
   private readonly maxDocBytes: number;
+  private readonly maxConnectionsPerDoc: number;
   private readonly persistQueueGauge: Gauge<string>;
   private totalQueuedBytes = 0;
 
@@ -150,6 +156,7 @@ export class RoomManager {
     this.roomGracePeriodMs = options.roomGracePeriodMs ?? 30_000;
     this.batchWindowMs = options.batchWindowMs ?? 150;
     this.maxDocBytes = options.maxDocBytes ?? MAX_RECONSTRUCTED_DOC_BYTES;
+    this.maxConnectionsPerDoc = options.maxConnectionsPerDoc ?? 200;
     this.persistQueueGauge =
       options.persistQueueGauge ??
       new Gauge({
@@ -439,6 +446,12 @@ export class RoomManager {
     }
 
     if (conn.ws.readyState !== conn.ws.OPEN) {
+      return null;
+    }
+
+    if (room.connections.size >= this.maxConnectionsPerDoc) {
+      this.logger.warn({ docId: conn.docId }, 'Document connection cap reached');
+      conn.ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'Document connection limit reached');
       return null;
     }
 

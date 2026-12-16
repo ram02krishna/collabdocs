@@ -54,6 +54,24 @@ export const versionDetailSchema = versionSummarySchema.extend({
 });
 export type ApiVersionDetail = z.infer<typeof versionDetailSchema>;
 
+export const docPermissionSchema = z.object({
+  userId: z.string().uuid(),
+  email: z.string().email(),
+  name: z.string(),
+  role: roleSchema,
+});
+export type ApiDocPermission = z.infer<typeof docPermissionSchema>;
+
+export const shareLinkSchema = z.object({
+  id: z.string().uuid(),
+  docId: z.string().uuid(),
+  role: roleSchema,
+  expiresAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ApiShareLink = z.infer<typeof shareLinkSchema>;
+
 const apiErrorBodySchema = z.object({
   error: z.object({
     code: z.string(),
@@ -262,4 +280,63 @@ export const api = {
         schema: z.object({ ok: z.boolean(), versionId: z.string().uuid() }),
       },
     ),
+
+  listPermissions: (docId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/permissions`, {
+      schema: z.object({ permissions: z.array(docPermissionSchema) }),
+    }),
+  grantPermission: (
+    docId: string,
+    input: { email: string; role: 'owner' | 'editor' | 'commenter' | 'viewer' },
+  ) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/permissions`, {
+      method: 'POST',
+      body: input,
+      schema: z.object({ permission: docPermissionSchema }),
+    }),
+  updatePermission: (
+    docId: string,
+    userId: string,
+    input: { role: 'owner' | 'editor' | 'commenter' | 'viewer' },
+  ) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/permissions/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: input,
+      schema: z.object({
+        permission: z.object({
+          docId: z.string().uuid(),
+          userId: z.string().uuid(),
+          role: roleSchema,
+        }),
+      }),
+    }),
+  revokePermission: (docId: string, userId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/permissions/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+      schema: voidSchema,
+    }),
+
+  listShareLinks: (docId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/share-links`, {
+      schema: z.object({ shareLinks: z.array(shareLinkSchema) }),
+    }),
+  createShareLink: (
+    docId: string,
+    input: { role: 'owner' | 'editor' | 'commenter' | 'viewer'; expiresInHours?: number },
+  ) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/share-links`, {
+      method: 'POST',
+      body: input,
+      schema: z.object({ shareLink: shareLinkSchema, token: z.string() }),
+    }),
+  revokeShareLink: (docId: string, linkId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/share-links/${encodeURIComponent(linkId)}`, {
+      method: 'DELETE',
+      schema: voidSchema,
+    }),
+  redeemShareLink: (token: string) =>
+    apiRequest(`/api/share-links/${encodeURIComponent(token)}/redeem`, {
+      method: 'POST',
+      schema: z.object({ docId: z.string().uuid(), role: roleSchema }),
+    }),
 };
