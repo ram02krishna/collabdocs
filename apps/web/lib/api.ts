@@ -1,0 +1,226 @@
+import { z } from 'zod';
+import { docTypeSchema, roleSchema } from '@collabdocs/shared';
+import { getWebEnv } from './env';
+
+export const userSchema = z.object({
+  id: z.string().uuid(),
+  email: z.string().email(),
+  name: z.string(),
+});
+export type ApiUser = z.infer<typeof userSchema>;
+
+export const workspaceSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  ownerId: z.string().uuid(),
+  createdAt: z.string(),
+  role: roleSchema,
+});
+export type ApiWorkspace = z.infer<typeof workspaceSchema>;
+
+export const documentSchema = z.object({
+  id: z.string().uuid(),
+  workspaceId: z.string().uuid(),
+  parentId: z.string().uuid().nullable(),
+  title: z.string(),
+  type: docTypeSchema,
+  createdBy: z.string().uuid(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  role: roleSchema.optional(),
+});
+export type ApiDocument = z.infer<typeof documentSchema>;
+
+export const wsTicketSchema = z.object({
+  ticket: z.string(),
+  url: z.string(),
+  role: roleSchema,
+});
+export type WsTicketResponse = z.infer<typeof wsTicketSchema>;
+
+const apiErrorBodySchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+  }),
+});
+
+export class ApiClientError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code: string,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'ApiClientError';
+  }
+}
+
+let refreshPromise: Promise<boolean> | null = null;
+
+async function tryRefresh(baseUrl: string, fetchImpl: typeof fetch): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetchImpl(`${baseUrl}/api/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+export interface RequestOptions<TSchema extends z.ZodTypeAny> {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  body?: unknown;
+  schema: TSchema;
+  skipAuthRefresh?: boolean;
+  fetchImpl?: typeof fetch;
+  baseUrl?: string;
+}
+
+export async function apiRequest<TSchema extends z.ZodTypeAny>(
+  path: string,
+  options: RequestOptions<TSchema>,
+): Promise<z.infer<TSchema>> {
+  const baseUrl = options.baseUrl ?? getWebEnv().NEXT_PUBLIC_API_URL;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const method = options.method ?? 'GET';
+
+  const makeRequest = () =>
+    fetchImpl(`${baseUrl}${path}`, {
+      method,
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+
+  let res = await makeRequest();
+
+  const isAuthEndpoint =
+    path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/register') ||
+    path.startsWith('/api/auth/refresh');
+
+  if (res.status === 401 && !options.skipAuthRefresh && !isAuthEndpoint) {
+    const refreshed = await tryRefresh(baseUrl, fetchImpl);
+    if (refreshed) {
+      res = await makeRequest();
+    }
+  }
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    let code = 'HTTP_ERROR';
+    let details: unknown;
+    try {
+      const raw = await res.json();
+      const parsedErr = apiErrorBodySchema.safeParse(raw);
+      if (parsedErr.success) {
+        message = parsedErr.data.error.message;
+        code = parsedErr.data.error.code;
+        details = parsedErr.data.error.details;
+      }
+    } catch {
+      // Non-JSON error response
+    }
+    throw new ApiClientError(message, res.status, code, details);
+  }
+
+  if (res.status === 204) {
+    return options.schema.parse(undefined);
+  }
+
+  const json = await res.json();
+  return options.schema.parse(json);
+}
+
+const voidSchema = z.undefined();
+const userResponseSchema = z.object({ user: userSchema });
+const workspacesResponseSchema = z.object({ workspaces: z.array(workspaceSchema) });
+const workspaceResponseSchema = z.object({ workspace: workspaceSchema });
+const documentsResponseSchema = z.object({ documents: z.array(documentSchema) });
+const documentDetailResponseSchema = z.object({
+  document: documentSchema,
+  role: roleSchema,
+});
+const documentUpdateResponseSchema = z.object({ document: documentSchema });
+
+export const api = {
+  me: () => apiRequest('/api/auth/me', { schema: userResponseSchema }),
+  login: (input: { email: string; password: string }) =>
+    apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  register: (input: { email: string; name: string; password: string }) =>
+    apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  logout: () =>
+    apiRequest('/api/auth/logout', {
+      method: 'POST',
+      schema: voidSchema,
+    }),
+
+  listWorkspaces: () => apiRequest('/api/workspaces', { schema: workspacesResponseSchema }),
+  createWorkspace: (input: { name: string }) =>
+    apiRequest('/api/workspaces', {
+      method: 'POST',
+      body: input,
+      schema: workspaceResponseSchema,
+    }),
+
+  listDocuments: (workspaceId?: string) =>
+    apiRequest(
+      workspaceId ? `/api/docs?workspaceId=${encodeURIComponent(workspaceId)}` : '/api/docs',
+      { schema: documentsResponseSchema },
+    ),
+  createDocument: (input: {
+    workspaceId: string;
+    title: string;
+    type?: 'doc' | 'canvas';
+    parentId?: string | null;
+  }) =>
+    apiRequest('/api/docs', {
+      method: 'POST',
+      body: input,
+      schema: documentDetailResponseSchema,
+    }),
+  getDocument: (id: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}`, { schema: documentDetailResponseSchema }),
+  renameDocument: (id: string, input: { title: string }) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: input,
+      schema: documentUpdateResponseSchema,
+    }),
+  deleteDocument: (id: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      schema: voidSchema,
+    }),
+  mintWsTicket: (id: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}/ws-ticket`, {
+      method: 'POST',
+      schema: wsTicketSchema,
+    }),
+};

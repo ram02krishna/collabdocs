@@ -125,7 +125,7 @@ export function setAuthCookies(
     httpOnly: true,
     sameSite: 'lax',
     secure: isProd,
-    path: '/api/auth',
+    path: '/',
     maxAge: REFRESH_TTL_SECONDS * 1000,
   });
 }
@@ -142,6 +142,6 @@ export function clearAuthCookies(res: Response, config: Pick<ApiConfig, 'NODE_EN
     httpOnly: true,
     sameSite: 'lax',
     secure: isProd,
-    path: '/api/auth',
+    path: '/',
   });
 }
