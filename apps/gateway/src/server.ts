@@ -1,0 +1,187 @@
+import http from 'node:http';
+import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import { AppError, WS_CLOSE_CODE, type Logger } from '@collabdocs/shared';
+import { RoomManager, type RoomConnection } from './roomManager.js';
+import { verifyGatewayTicket } from './ticketAuth.js';
+import { MemoryTicketStore, type TicketStore } from './ticketStore.js';
+
+export const MAX_WS_PAYLOAD_BYTES = 1024 * 1024; // 1 MB
+
+export interface GatewayServerOptions {
+  wsTicketSecret: string;
+  logger: Logger;
+  ticketStore?: TicketStore;
+  roomGracePeriodMs?: number;
+  heartbeatIntervalMs?: number;
+}
+
+export interface GatewayServer {
+  httpServer: http.Server;
+  wss: WebSocketServer;
+  roomManager: RoomManager;
+  listen: (port: number) => Promise<number>;
+  close: () => Promise<void>;
+}
+
+export function createGatewayServer(options: GatewayServerOptions): GatewayServer {
+  const { wsTicketSecret, logger } = options;
+  const ticketStore = options.ticketStore ?? new MemoryTicketStore();
+  const roomManager = new RoomManager({
+    logger,
+    roomGracePeriodMs: options.roomGracePeriodMs,
+  });
+
+  const httpServer = http.createServer((req, res) => {
+    if (req.url === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+  });
+
+  const allConnections = new Set<RoomConnection>();
+
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000;
+  const heartbeatTimer = setInterval(() => {
+    for (const conn of allConnections) {
+      if (conn.missedPongs >= 2) {
+        logger.warn({ docId: conn.docId, userId: conn.userId }, 'Terminating unresponsive socket');
+        conn.ws.terminate();
+        continue;
+      }
+      conn.missedPongs += 1;
+      if (conn.ws.readyState === conn.ws.OPEN) {
+        conn.ws.ping();
+      }
+    }
+  }, heartbeatIntervalMs);
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (reqUrl.pathname !== '/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const docId = reqUrl.searchParams.get('doc') ?? '';
+    const ticket = reqUrl.searchParams.get('ticket') ?? '';
+
+    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+      // Buffer frames synchronously before async ticket verification so early step1/awareness frames are never lost.
+      const earlyFrames: Array<{ data: RawData; isBinary: boolean }> = [];
+      let closedEarly = false;
+      const onEarlyMessage = (data: RawData, isBinary: boolean) => {
+        earlyFrames.push({ data, isBinary });
+      };
+      const onEarlyClose = () => {
+        closedEarly = true;
+      };
+      ws.on('message', onEarlyMessage);
+      ws.once('close', onEarlyClose);
+
+      void (async () => {
+        if (!docId || !ticket) {
+          ws.close(WS_CLOSE_CODE.UNAUTHENTICATED, 'Missing doc or ticket');
+          return;
+        }
+
+        let verified;
+        try {
+          verified = await verifyGatewayTicket({
+            token: ticket,
+            expectedDocId: docId,
+            secret: wsTicketSecret,
+            ticketStore,
+          });
+        } catch (err) {
+          const closeCode =
+            err instanceof AppError && err.wsCloseCode
+              ? err.wsCloseCode
+              : WS_CLOSE_CODE.UNAUTHENTICATED;
+          ws.close(closeCode, err instanceof Error ? err.message : 'Unauthorized');
+          return;
+        }
+
+        if (closedEarly || ws.readyState !== ws.OPEN) {
+          return;
+        }
+
+        const conn: RoomConnection = {
+          ws,
+          userId: verified.userId,
+          docId: verified.docId,
+          role: verified.role,
+          missedPongs: 0,
+          awarenessClientId: null,
+        };
+
+        const dispatchBinaryFrame = (data: RawData, isBinary: boolean) => {
+          if (!isBinary) return;
+          const bytes =
+            data instanceof ArrayBuffer
+              ? new Uint8Array(data)
+              : Array.isArray(data)
+                ? new Uint8Array(Buffer.concat(data))
+                : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          roomManager.handleMessage(conn, bytes);
+        };
+
+        ws.off('message', onEarlyMessage);
+        ws.off('close', onEarlyClose);
+
+        allConnections.add(conn);
+        roomManager.addConnection(conn);
+
+        for (const frame of earlyFrames) {
+          dispatchBinaryFrame(frame.data, frame.isBinary);
+        }
+
+        ws.on('pong', () => {
+          conn.missedPongs = 0;
+        });
+
+        ws.on('message', dispatchBinaryFrame);
+
+        ws.on('close', () => {
+          allConnections.delete(conn);
+          roomManager.removeConnection(conn);
+        });
+
+        ws.on('error', (err) => {
+          logger.warn({ err, docId: conn.docId, userId: conn.userId }, 'WebSocket error');
+        });
+      })();
+    });
+  });
+
+  return {
+    httpServer,
+    wss,
+    roomManager,
+    listen: (port: number) =>
+      new Promise<number>((resolve, reject) => {
+        httpServer.once('error', reject);
+        httpServer.listen(port, () => {
+          const addr = httpServer.address();
+          resolve(typeof addr === 'object' && addr ? addr.port : port);
+        });
+      }),
+    close: async () => {
+      clearInterval(heartbeatTimer);
+      roomManager.closeAll();
+      await new Promise<void>((resolve) => {
+        wss.close(() => {
+          httpServer.close(() => resolve());
+        });
+      });
+    },
+  };
+}

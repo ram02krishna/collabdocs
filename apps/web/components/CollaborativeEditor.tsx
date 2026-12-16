@@ -9,9 +9,17 @@ import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect, useMemo, useState } from 'react';
-import { canEditRole, type Role } from '@collabdocs/shared';
+import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
+import { useToast } from './ToastProvider';
 import { EditorToolbar } from './EditorToolbar';
+
+interface OnlineUser {
+  clientId: number;
+  id: string;
+  name: string;
+  color: string;
+}
 
 interface CollaborativeEditorProps {
   docId: string;
@@ -24,7 +32,14 @@ interface CollaborativeEditorProps {
 }
 
 export function CollaborativeEditor({ docId, title, role, user }: CollaborativeEditorProps) {
-  const canEdit = canEditRole(role);
+  const { notify } = useToast();
+  const [effectiveRole, setEffectiveRole] = useState<Role>(role);
+  const canEdit = canEditRole(effectiveRole);
+
+  useEffect(() => {
+    setEffectiveRole(role);
+  }, [role]);
+
   const provider = useMemo(
     () =>
       new CollabProvider({
@@ -36,17 +51,55 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
 
   const [status, setStatus] = useState<CollabStatus>(provider.status);
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
 
   useEffect(() => {
+    const syncOnlineUsers = () => {
+      const states = provider.awareness.getStates();
+      const users: OnlineUser[] = [];
+      for (const [clientId, state] of states.entries()) {
+        const u = (state as { user?: { id?: string; name?: string; color?: string } }).user;
+        if (u && typeof u.name === 'string') {
+          users.push({
+            clientId,
+            id: u.id ?? String(clientId),
+            name: u.name,
+            color: u.color ?? colorForUserId(u.id ?? String(clientId)),
+          });
+        }
+      }
+      setOnlineUsers(users);
+    };
+
+    syncOnlineUsers();
     const unsubStatus = provider.on('status', setStatus);
     const unsubSaved = provider.on('localSaved', setLocalSaved);
+    const unsubAwareness = provider.on('awareness', syncOnlineUsers);
+    const unsubControl = provider.on('control', (event) => {
+      if (event.type === 'role_changed' && event.userId === user.id) {
+        setEffectiveRole(event.role);
+        notify(`Your role was updated to ${event.role}`, 'info');
+      } else if (event.type === 'doc_deleted') {
+        notify('This document was deleted', 'error');
+      }
+    });
+    const unsubClosed = provider.on('closed', ({ code }) => {
+      if (code === WS_CLOSE_CODE.FORBIDDEN) {
+        notify('Access to this document was revoked', 'error');
+      }
+    });
+
     provider.connect();
+
     return () => {
       unsubStatus();
       unsubSaved();
+      unsubAwareness();
+      unsubControl();
+      unsubClosed();
       provider.destroy();
     };
-  }, [provider]);
+  }, [provider, notify, user.id]);
 
   const editor = useEditor(
     {
@@ -122,11 +175,27 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
             </span>
           )}
         </div>
-        {!canEdit && (
-          <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-            Read-only ({role})
-          </span>
-        )}
+
+        <div className="flex items-center gap-3">
+          <div data-testid="online-users" className="flex items-center gap-1.5">
+            {onlineUsers.map((u) => (
+              <span
+                key={u.clientId}
+                title={u.name}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.color }} />
+                <span className="max-w-[90px] truncate">{u.name}</span>
+              </span>
+            ))}
+          </div>
+
+          {!canEdit && (
+            <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+              Read-only ({effectiveRole})
+            </span>
+          )}
+        </div>
       </div>
 
       <EditorToolbar editor={editor} readOnly={!canEdit} />

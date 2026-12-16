@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { CollabProvider, type CollabStatus } from '../provider';
+import { describe, expect, it, vi } from 'vitest';
+import { CollabProvider, computeReconnectDelayMs, type CollabStatus } from '../provider';
 
-describe('CollabProvider (Phase 4 local-first)', () => {
-  it('initializes Y.Doc content XmlFragment and Awareness, and emits status transitions', () => {
+describe('CollabProvider (Phase 5)', () => {
+  it('initializes Y.Doc content XmlFragment and Awareness, and tracks ticket fetch failure to offline', async () => {
+    const fetchTicket = vi.fn().mockRejectedValue(new Error('offline'));
     const provider = new CollabProvider({
       docId: 'doc-1',
       user: { id: 'user-1', name: 'Alice' },
       enableIndexedDb: false,
+      fetchTicket,
     });
 
     const statuses: CollabStatus[] = [];
@@ -20,8 +22,17 @@ describe('CollabProvider (Phase 4 local-first)', () => {
     });
 
     provider.connect();
-    expect(statuses).toEqual(['connecting', 'offline']);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    provider.disconnect();
+    expect(statuses.slice(0, 2)).toEqual(['connecting', 'offline']);
+    expect(fetchTicket).toHaveBeenCalledWith('doc-1');
 
     provider.destroy();
+  });
+
+  it('computes bounded exponential backoff with full jitter', () => {
+    expect(computeReconnectDelayMs(0, () => 0.5)).toBe(250);
+    expect(computeReconnectDelayMs(1, () => 1)).toBe(1000);
+    expect(computeReconnectDelayMs(10, () => 0.999)).toBeLessThanOrEqual(30_000);
   });
 });
