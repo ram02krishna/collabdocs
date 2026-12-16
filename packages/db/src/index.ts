@@ -1,2 +1,5 @@
-// Database schema, migrations, and repository helpers will be implemented in Phase 1.
-export const DB_PACKAGE_READY = true;
+export * from './schema.js';
+export * from './client.js';
+export * from './repository.js';
+export * from './migrate.js';
+export * from './seed.js';
