@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express, { type Application } from 'express';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import type { Database } from '@collabdocs/db';
+import { AppError, MemoryPubSub, type Logger, type PubSub } from '@collabdocs/shared';
+import type { ApiConfig } from './config.js';
+import { FixedWindowRateLimiter, type RateLimiter } from './lib/rateLimit.js';
+import { createRequireAuth } from './middleware/auth.js';
+import { requireCsrfHeader } from './middleware/csrf.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createDocumentsRouter } from './routes/documents.js';
+import { createShareLinksRouter } from './routes/shareLinks.js';
+import { createWorkspacesRouter } from './routes/workspaces.js';
+
+export interface CreateAppDeps {
+  db: Database;
+  pingDb: () => Promise<boolean>;
+  config: ApiConfig;
+  logger: Logger;
+  pubsub?: PubSub;
+  ipRateLimiter?: RateLimiter;
+  emailRateLimiter?: RateLimiter;
+}
+
+export function createApp(deps: CreateAppDeps): Application {
+  const { db, pingDb, config, logger } = deps;
+  const pubsub = deps.pubsub ?? new MemoryPubSub();
+  const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
+  const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
+
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: config.WEB_ORIGIN,
+      credentials: true,
+    }),
+  );
+  app.use(cookieParser());
+  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (req) => {
+        const headerId = req.headers['x-request-id'];
+        return typeof headerId === 'string' && headerId.length > 0 ? headerId : randomUUID();
+      },
+      customLogLevel: (_req, res, err) => {
+        if (err || res.statusCode >= 500) return 'error';
+        if (res.statusCode >= 400) return 'warn';
+        return 'info';
+      },
+    }),
+  );
+
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+
+  app.get('/readyz', async (_req, res) => {
+    try {
+      await pingDb();
+      res.status(200).json({ ok: true, postgres: 'up' });
+    } catch {
+      res.status(503).json({ ok: false, postgres: 'down' });
+    }
+  });
+
+  const requireAuth = createRequireAuth(config);
+
+  app.use('/api', requireCsrfHeader);
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      db,
+      config,
+      requireAuth,
+      ipRateLimiter,
+      emailRateLimiter,
+    }),
+  );
+  app.use('/api/workspaces', createWorkspacesRouter(db, requireAuth));
+  app.use(
+    '/api/docs',
+    createDocumentsRouter({
+      db,
+      config,
+      pubsub,
+      requireAuth,
+    }),
+  );
+  app.use('/api/share-links', createShareLinksRouter(db, pubsub, requireAuth));
+
+  app.use((_req, _res, next) => {
+    next(AppError.notFound('Route not found'));
+  });
+
+  app.use(createErrorHandler(logger));
+
+  return app;
+}

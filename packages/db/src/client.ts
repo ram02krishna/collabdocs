@@ -7,6 +7,7 @@ export type Database = PostgresJsDatabase<typeof schema>;
 export interface DbClient {
   db: Database;
   sql: Sql;
+  ping: () => Promise<boolean>;
   close: () => Promise<void>;
 }
 
@@ -21,6 +22,10 @@ export function createDb(url: string, options?: { max?: number }): DbClient {
   return {
     db,
     sql,
+    ping: async () => {
+      await sql`SELECT 1`;
+      return true;
+    },
     close: async () => {
       await sql.end({ timeout: 5 });
     },
