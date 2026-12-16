@@ -17,7 +17,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
+import { CollabImage } from '@/lib/collab/extensions/collabImage';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
+import { api, ApiClientError } from '@/lib/api';
 import { isAllowedLinkUri } from '@/lib/collab/sanitize';
 import { filterSlashCommands, type SlashCommandItem } from '@/lib/collab/slashCommands';
 import { EditorToolbar } from './EditorToolbar';
@@ -76,6 +78,8 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [revokedReason, setRevokedReason] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [slashState, setSlashState] = useState<SlashMenuState>({
     open: false,
     query: '',
@@ -193,7 +197,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
           activeEditor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
           break;
         case 'image':
-          notify('Use the image upload button or paste/drop an image', 'info');
+          fileInputRef.current?.click();
           break;
         default:
           break;
@@ -201,7 +205,97 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
 
       setSlashState((prev) => ({ ...prev, open: false }));
     },
-    [notify],
+    [],
+  );
+
+  const handleImageFile = useCallback(
+    async (file: File) => {
+      const activeEditor = editorRef.current;
+      if (!activeEditor || !canEdit) return;
+      const allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+      if (!allowedMimes.includes(file.type as (typeof allowedMimes)[number])) {
+        notify('Only PNG, JPEG, WebP, and GIF images are supported', 'error');
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        notify('Image exceeds 5 MB limit', 'error');
+        return;
+      }
+
+      const uploadId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      activeEditor
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'collabImage',
+          attrs: { uploading: true, uploadId, alt: file.name },
+        })
+        .run();
+
+      const updateNodeAttrs = (attrs: Record<string, unknown>) => {
+        activeEditor.state.doc.descendants((node, pos) => {
+          if (node.type.name === 'collabImage' && node.attrs.uploadId === uploadId) {
+            const tr = activeEditor.state.tr.setNodeMarkup(pos, undefined, {
+              ...node.attrs,
+              ...attrs,
+            });
+            activeEditor.view.dispatch(tr);
+            return false;
+          }
+          return true;
+        });
+      };
+
+      const removePlaceholder = () => {
+        activeEditor.state.doc.descendants((node, pos) => {
+          if (node.type.name === 'collabImage' && node.attrs.uploadId === uploadId) {
+            const tr = activeEditor.state.tr.delete(pos, pos + node.nodeSize);
+            activeEditor.view.dispatch(tr);
+            return false;
+          }
+          return true;
+        });
+      };
+
+      try {
+        setUploadProgress(5);
+        const presign = await api.presignUpload({
+          docId,
+          mime: file.type as (typeof allowedMimes)[number],
+          sizeBytes: file.size,
+        });
+
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('PUT', presign.uploadUrl);
+          xhr.setRequestHeader('Content-Type', file.type);
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else reject(new Error(`Upload failed (${xhr.status})`));
+          };
+          xhr.onerror = () => reject(new Error('Upload network error'));
+          xhr.send(file);
+        });
+
+        updateNodeAttrs({
+          objectKey: presign.objectKey,
+          uploading: false,
+          uploadId: null,
+        });
+        notify('Image uploaded', 'success');
+      } catch (err) {
+        removePlaceholder();
+        notify(err instanceof ApiClientError ? err.message : 'Failed to upload image', 'error');
+      } finally {
+        setUploadProgress(null);
+      }
+    },
+    [canEdit, docId, notify],
   );
 
   const editor = useEditor(
@@ -216,6 +310,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         }),
         CodeBlockWithLang,
         Callout,
+        CollabImage.configure({ docId }),
         Table.configure({ resizable: false }),
         TableRow,
         TableHeader,
@@ -285,6 +380,24 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
           }
           void view;
           return false;
+        },
+        handlePaste: (_view, event) => {
+          const files = event.clipboardData?.files;
+          if (!files || files.length === 0) return false;
+          const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
+          if (!imageFile) return false;
+          event.preventDefault();
+          void handleImageFile(imageFile);
+          return true;
+        },
+        handleDrop: (_view, event) => {
+          const files = event.dataTransfer?.files;
+          if (!files || files.length === 0) return false;
+          const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
+          if (!imageFile) return false;
+          event.preventDefault();
+          void handleImageFile(imageFile);
+          return true;
         },
       },
       onSelectionUpdate: ({ editor: activeEditor }) => {
@@ -412,7 +525,27 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         </div>
       )}
 
-      <EditorToolbar editor={editor} readOnly={!canEdit} />
+      <EditorToolbar
+        editor={editor}
+        readOnly={!canEdit}
+        onUploadImageClick={() => fileInputRef.current?.click()}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImageFile(file);
+          e.target.value = '';
+        }}
+      />
+      {uploadProgress !== null && (
+        <div className="border-b border-slate-200 bg-slate-50 px-6 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+          Uploading image... {uploadProgress}%
+        </div>
+      )}
 
       <div className="mx-auto w-full max-w-3xl flex-1 px-6 py-8">
         <h1 className="mb-6 text-3xl font-bold tracking-tight">{title}</h1>

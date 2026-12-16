@@ -339,4 +339,26 @@ export const api = {
       method: 'POST',
       schema: z.object({ docId: z.string().uuid(), role: roleSchema }),
     }),
+
+  presignUpload: (input: {
+    docId: string;
+    mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+    sizeBytes: number;
+  }) =>
+    apiRequest('/api/uploads/presign', {
+      method: 'POST',
+      body: input,
+      schema: z.object({
+        assetId: z.string().uuid().optional(),
+        objectKey: z.string(),
+        uploadUrl: z.string().url(),
+      }),
+    }),
+  resolveUploadUrl: (docId: string, key: string) =>
+    apiRequest(
+      `/api/uploads/resolve?docId=${encodeURIComponent(docId)}&key=${encodeURIComponent(key)}`,
+      {
+        schema: z.object({ url: z.string().url() }),
+      },
+    ),
 };

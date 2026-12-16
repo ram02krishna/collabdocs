@@ -8,12 +8,14 @@ import type { Database } from '@collabdocs/db';
 import { AppError, MemoryPubSub, type Logger, type PubSub } from '@collabdocs/shared';
 import type { ApiConfig } from './config.js';
 import { FixedWindowRateLimiter, type RateLimiter } from './lib/rateLimit.js';
+import { S3ObjectStorage, type ObjectStorage } from './lib/s3.js';
 import { createRequireAuth } from './middleware/auth.js';
 import { requireCsrfHeader } from './middleware/csrf.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createShareLinksRouter } from './routes/shareLinks.js';
+import { createUploadsRouter } from './routes/uploads.js';
 import { createWorkspacesRouter } from './routes/workspaces.js';
 
 export interface CreateAppDeps {
@@ -23,6 +25,7 @@ export interface CreateAppDeps {
   config: ApiConfig;
   logger: Logger;
   pubsub?: PubSub;
+  storage?: ObjectStorage;
   ipRateLimiter?: RateLimiter;
   emailRateLimiter?: RateLimiter;
 }
@@ -30,6 +33,7 @@ export interface CreateAppDeps {
 export function createApp(deps: CreateAppDeps): Application {
   const { db, pingDb, pingRedis, config, logger } = deps;
   const pubsub = deps.pubsub ?? new MemoryPubSub();
+  const storage = deps.storage ?? new S3ObjectStorage(config);
   const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
   const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
 
@@ -100,6 +104,7 @@ export function createApp(deps: CreateAppDeps): Application {
     }),
   );
   app.use('/api/share-links', createShareLinksRouter(db, pubsub, requireAuth));
+  app.use('/api/uploads', createUploadsRouter(db, storage, requireAuth));
 
   app.use((_req, _res, next) => {
     next(AppError.notFound('Route not found'));

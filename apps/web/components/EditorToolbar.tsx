@@ -9,6 +9,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Italic,
   List,
   ListOrdered,
@@ -46,7 +47,15 @@ function ToolbarButton({ label, active, disabled, onClick, children }: ToolbarBu
   );
 }
 
-export function EditorToolbar({ editor, readOnly }: { editor: Editor | null; readOnly: boolean }) {
+export function EditorToolbar({
+  editor,
+  readOnly,
+  onUploadImageClick,
+}: {
+  editor: Editor | null;
+  readOnly: boolean;
+  onUploadImageClick?: () => void;
+}) {
   if (!editor) return null;
 
   const inTable = editor.isActive('table');
@@ -181,6 +190,11 @@ export function EditorToolbar({ editor, readOnly }: { editor: Editor | null; rea
       >
         <TableIcon className="h-4 w-4" />
       </ToolbarButton>
+      {onUploadImageClick && (
+        <ToolbarButton label="Upload image" disabled={readOnly} onClick={onUploadImageClick}>
+          <ImageIcon className="h-4 w-4" />
+        </ToolbarButton>
+      )}
 
       {inTable && !readOnly && (
         <div className="ml-2 flex items-center gap-1 border-l border-slate-200 pl-2 text-xs dark:border-slate-800">

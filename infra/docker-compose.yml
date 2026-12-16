@@ -75,6 +75,11 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       WS_PUBLIC_URL: ${WS_PUBLIC_URL:-ws://localhost:8080/ws}
       GATEWAY_INTERNAL_URL: http://gateway-1:4001
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_BUCKET: ${S3_BUCKET:-collabdocs-assets}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-access-secret-change-me-at-least-32-chars}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret-change-me-at-least-32-chars}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
