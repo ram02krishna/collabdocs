@@ -12,13 +12,18 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { History, MessageSquare, Share2 } from 'lucide-react';
+import { Download, History, MessageSquare, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
 import { CollabImage } from '@/lib/collab/extensions/collabImage';
 import { CommentHighlightExtension } from '@/lib/collab/extensions/commentHighlight';
+import {
+  proseMirrorJsonToMarkdown,
+  sanitizeMarkdownFilename,
+  type ProseMirrorNodeJson,
+} from '@/lib/collab/markdown';
 import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/provider';
 import { api, ApiClientError, type ApiComment } from '@/lib/api';
 import { isAllowedLinkUri } from '@/lib/collab/sanitize';
@@ -514,6 +519,29 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
               Share
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!editor) return;
+              const md = proseMirrorJsonToMarkdown(
+                editor.getJSON() as unknown as ProseMirrorNodeJson,
+                title,
+              );
+              const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = sanitizeMarkdownFilename(title);
+              a.click();
+              URL.revokeObjectURL(url);
+              notify('Exported Markdown', 'success');
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export MD
+          </button>
 
           <button
             type="button"
