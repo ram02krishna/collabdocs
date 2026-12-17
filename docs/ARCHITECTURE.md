@@ -67,7 +67,7 @@ sequenceDiagram
 
 ## Storage Lifecycle: Micro-Batching, Compaction & Forward Restore
 
-1. **Persistence Micro-Batching (`PersistenceQueue`, `150ms` window)**: Coalesces high-frequency keystrokes using `Y.mergeUpdates` before calling `appendUpdate` into `doc_updates` (reducing 120 rapid edits to 12 writes in benchmarks — see [BENCHMARKS.md](./BENCHMARKS.md)).
+1. **Persistence Micro-Batching (`PersistenceQueue`, `150ms` window)**: Coalesces high-frequency keystrokes using `Y.mergeUpdates` before calling `appendUpdate` into `doc_updates`, reducing PostgreSQL write churn during burst typing.
 2. **Background Compaction (`apps/worker`)**:
    - Finds candidate documents (>200 `doc_updates` rows or updates older than 10 minutes).
    - Acquires `pg_try_advisory_xact_lock(hashtext(docId))` inside a Postgres transaction.
