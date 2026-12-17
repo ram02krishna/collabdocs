@@ -13,6 +13,22 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const showDemoBanner = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
+  async function loginAsDemo(demoEmail: string) {
+    setEmail(demoEmail);
+    setPassword('Password123!');
+    setError(null);
+    setSubmitting(true);
+    try {
+      await login({ email: demoEmail, password: 'Password123!' });
+      router.replace('/');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to sign in');
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -92,6 +108,33 @@ export default function LoginPage() {
             Create one
           </Link>
         </p>
+
+        {showDemoBanner && (
+          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs dark:border-blue-900 dark:bg-blue-950/40">
+            <div className="font-medium text-blue-900 dark:text-blue-200">Portfolio Demo Mode</div>
+            <p className="mt-0.5 text-blue-700 dark:text-blue-300">
+              Sign in with seeded accounts to test multi-user sync:
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void loginAsDemo('alice@collabdocs.dev')}
+                className="flex-1 rounded border border-blue-300 bg-white px-2 py-1 font-medium text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-200"
+              >
+                Demo Alice
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void loginAsDemo('bob@collabdocs.dev')}
+                className="flex-1 rounded border border-blue-300 bg-white px-2 py-1 font-medium text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-200"
+              >
+                Demo Bob
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );
