@@ -361,7 +361,7 @@ export class RoomManager {
     const bufferedUpdates: Uint8Array[] = [];
     const bufferedAwareness: Uint8Array[] = [];
 
-    // Section 7.2: Subscribe to Redis channels BEFORE loading from Postgres so no concurrent updates are missed.
+    // Subscribe to Redis channels before loading from Postgres so concurrent updates are not missed.
     room.readyPromise = (async () => {
       const unsubDoc = await this.pubsub.subscribe(docChannel(docId), (raw) => {
         const decoded = decodePubSubEnvelope(raw);
