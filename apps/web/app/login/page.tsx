@@ -111,7 +111,7 @@ export default function LoginPage() {
 
         {showDemoBanner && (
           <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs dark:border-blue-900 dark:bg-blue-950/40">
-            <div className="font-medium text-blue-900 dark:text-blue-200">Portfolio Demo Mode</div>
+            <div className="font-medium text-blue-900 dark:text-blue-200">Demo Accounts</div>
             <p className="mt-0.5 text-blue-700 dark:text-blue-300">
               Sign in with seeded accounts to test multi-user sync:
             </p>
