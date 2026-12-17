@@ -12,13 +12,14 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Download, History, MessageSquare, Share2 } from 'lucide-react';
+import { Download, Eye, History, MessageSquare, Share2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
 import { CollabImage } from '@/lib/collab/extensions/collabImage';
 import { CommentHighlightExtension } from '@/lib/collab/extensions/commentHighlight';
+import { resolveCollaboratorCursorPos, scrollEditorToPos } from '@/lib/collab/follow';
 import {
   proseMirrorJsonToMarkdown,
   sanitizeMarkdownFilename,
@@ -83,6 +84,9 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [status, setStatus] = useState<CollabStatus>(provider.status);
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
+  const [followingClientId, setFollowingClientId] = useState<number | null>(null);
+  const followingClientIdRef = useRef<number | null>(null);
+  followingClientIdRef.current = followingClientId;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentRefreshSignal, setCommentRefreshSignal] = useState(0);
@@ -125,6 +129,20 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         }
       }
       setOnlineUsers(users);
+
+      const activeFollowId = followingClientIdRef.current;
+      if (activeFollowId !== null) {
+        const targetState = states.get(activeFollowId) as Record<string, unknown> | undefined;
+        if (!targetState) {
+          setFollowingClientId(null);
+          notify('Followed collaborator left the document', 'info');
+        } else if (editorRef.current) {
+          const pos = resolveCollaboratorCursorPos(editorRef.current, targetState);
+          if (pos !== null) {
+            scrollEditorToPos(editorRef.current, pos);
+          }
+        }
+      }
     };
 
     syncOnlineUsers();
@@ -487,20 +505,67 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
               Saved locally
             </span>
           )}
+          {followingClientId !== null && (
+            <button
+              type="button"
+              data-testid="following-pill"
+              onClick={() => setFollowingClientId(null)}
+              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300"
+            >
+              <Eye className="h-3 w-3" />
+              <span>
+                Following{' '}
+                {onlineUsers.find((u) => u.clientId === followingClientId)?.name ?? 'user'}
+              </span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
           <div data-testid="online-users" className="flex items-center gap-1.5">
-            {onlineUsers.map((u) => (
-              <span
-                key={u.clientId}
-                title={u.name}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.color }} />
-                <span className="max-w-[90px] truncate">{u.name}</span>
-              </span>
-            ))}
+            {onlineUsers.map((u) => {
+              const isSelf = u.clientId === provider.awareness.clientID;
+              const isFollowing = followingClientId === u.clientId;
+              return (
+                <button
+                  key={u.clientId}
+                  type="button"
+                  disabled={isSelf}
+                  onClick={() => {
+                    if (isSelf) return;
+                    if (isFollowing) {
+                      setFollowingClientId(null);
+                      return;
+                    }
+                    setFollowingClientId(u.clientId);
+                    const state = provider.awareness.getStates().get(u.clientId) as
+                      Record<string, unknown> | undefined;
+                    if (editor) {
+                      const pos = resolveCollaboratorCursorPos(editor, state);
+                      if (pos !== null) {
+                        scrollEditorToPos(editor, pos);
+                      }
+                    }
+                  }}
+                  title={
+                    isSelf
+                      ? `${u.name} (you)`
+                      : isFollowing
+                        ? `Stop following ${u.name}`
+                        : `Click to follow ${u.name}`
+                  }
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition ${
+                    isFollowing
+                      ? 'border-blue-500 bg-blue-50 text-blue-700 ring-2 ring-blue-400/40 dark:bg-blue-950/60 dark:text-blue-300'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.color }} />
+                  <span className="max-w-[90px] truncate">{u.name}</span>
+                </button>
+              );
+            })}
           </div>
 
           {!canEdit && (
@@ -601,7 +666,14 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-3xl flex-1 px-6 py-8">
+      <div
+        className="mx-auto w-full max-w-3xl flex-1 px-6 py-8"
+        onMouseDown={() => {
+          if (followingClientId !== null) {
+            setFollowingClientId(null);
+          }
+        }}
+      >
         <h1 className="mb-6 text-3xl font-bold tracking-tight">{title}</h1>
         <EditorContent editor={editor} className="collab-editor min-h-[360px] focus:outline-none" />
       </div>
