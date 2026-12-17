@@ -90,6 +90,8 @@ export class CollabProvider {
     origin: unknown,
   ) => void;
   private readonly onVisibilityOrFocusHandler: () => void;
+  private readonly onOfflineHandler: () => void;
+  private readonly onOnlineHandler: () => void;
 
   constructor(options: CollabProviderOptions) {
     this.docId = options.docId;
@@ -157,6 +159,28 @@ export class CollabProvider {
       }
     };
 
+    this.onOfflineHandler = () => {
+      this.connectRunId += 1;
+      this.clearReconnectTimer();
+      if (this.ws) {
+        try {
+          this.ws.close(1000, 'Browser offline');
+        } catch {
+          // Ignore close errors
+        }
+        this.ws = null;
+      }
+      this.setStatus('offline');
+    };
+
+    this.onOnlineHandler = () => {
+      if (!this.shouldReconnect || this.destroyed) return;
+      this.pausedWhileHidden = false;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      void this.openConnection();
+    };
+
     this.doc.on('update', this.onDocUpdateHandler);
     this.awareness.on('update', this.onAwarenessUpdateHandler);
 
@@ -165,6 +189,8 @@ export class CollabProvider {
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', this.onVisibilityOrFocusHandler);
+      window.addEventListener('offline', this.onOfflineHandler);
+      window.addEventListener('online', this.onOnlineHandler);
     }
   }
 
@@ -268,6 +294,10 @@ export class CollabProvider {
 
   private async openConnection(): Promise<void> {
     if (!this.shouldReconnect || this.destroyed) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.setStatus('offline');
+      return;
+    }
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -396,6 +426,8 @@ export class CollabProvider {
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('focus', this.onVisibilityOrFocusHandler);
+      window.removeEventListener('offline', this.onOfflineHandler);
+      window.removeEventListener('online', this.onOnlineHandler);
     }
     this.awareness.destroy();
     void this.indexedDb?.destroy();
