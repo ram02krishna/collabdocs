@@ -78,4 +78,3 @@ A real-time collaborative block editor and infinite whiteboard built with **Next
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records (ADRs)
 - [docs/SECURITY.md](./docs/SECURITY.md) — Abuse cases and security controls
 - [docs/DEPLOY.md](./docs/DEPLOY.md) — Free-tier Vercel + VPS/Caddy production deployment runbook
-- [docs/BLOG_DRAFT.md](./docs/BLOG_DRAFT.md) & [docs/DEMO_AND_INTERVIEW.md](./docs/DEMO_AND_INTERVIEW.md) — Portfolio write-up and demo guide
