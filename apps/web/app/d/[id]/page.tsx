@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
 import { useAuth } from '@/components/AuthProvider';
+import { CollaborativeCanvas } from '@/components/CollaborativeCanvas';
 import { CollaborativeEditor } from '@/components/CollaborativeEditor';
 import { api, ApiClientError } from '@/lib/api';
 
@@ -44,12 +45,21 @@ export default function DocumentEditorPage() {
           </div>
         </div>
       ) : data && user ? (
-        <CollaborativeEditor
-          docId={data.document.id}
-          title={data.document.title}
-          role={data.role}
-          user={{ id: user.id, name: user.name }}
-        />
+        data.document.type === 'canvas' ? (
+          <CollaborativeCanvas
+            docId={data.document.id}
+            title={data.document.title}
+            role={data.role}
+            user={{ id: user.id, name: user.name }}
+          />
+        ) : (
+          <CollaborativeEditor
+            docId={data.document.id}
+            title={data.document.title}
+            role={data.role}
+            user={{ id: user.id, name: user.name }}
+          />
+        )
       ) : null}
     </AppShell>
   );

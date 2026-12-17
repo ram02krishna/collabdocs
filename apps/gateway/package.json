@@ -11,6 +11,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@collabdocs/crdt": "workspace:*",
     "@collabdocs/db": "workspace:*",
     "@collabdocs/shared": "workspace:*",
     "ioredis": "^5.5.0",

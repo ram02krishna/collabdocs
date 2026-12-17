@@ -117,6 +117,9 @@ importers:
 
   apps/gateway:
     dependencies:
+      '@collabdocs/crdt':
+        specifier: workspace:*
+        version: link:../../packages/crdt
       '@collabdocs/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -169,6 +172,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@collabdocs/crdt':
+        specifier: workspace:*
+        version: link:../../packages/crdt
       '@collabdocs/shared':
         specifier: workspace:*
         version: link:../../packages/shared

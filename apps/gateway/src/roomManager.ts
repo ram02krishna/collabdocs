@@ -11,6 +11,13 @@ import {
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import type { WebSocket } from 'ws';
+import {
+  compareLamportTs,
+  makeRegisterKey,
+  parseRegisterKey,
+  type CanvasLwwRegister,
+  type CanvasOp,
+} from '@collabdocs/crdt';
 import type { DocStore } from '@collabdocs/db';
 import {
   MemoryPubSub,
@@ -18,6 +25,7 @@ import {
   WS_MESSAGE_TYPE,
   awarenessChannel,
   canEditRole,
+  canvasWireMessageSchema,
   controlChannel,
   docChannel,
   restoreDocContentFromState,
@@ -98,6 +106,33 @@ function encodeControlFrame(event: WsControlEvent): Uint8Array {
   encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CONTROL);
   encoding.writeVarString(encoder, JSON.stringify(event));
   return encoding.toUint8Array(encoder);
+}
+
+function encodeCanvasFrame(payload: { type: 'ops'; ops: CanvasOp[] }): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CANVAS);
+  encoding.writeVarString(encoder, JSON.stringify(payload));
+  return encoding.toUint8Array(encoder);
+}
+
+function collectCanvasOpsFromMap(canvasMap: Y.Map<string>): CanvasOp[] {
+  const ops: CanvasOp[] = [];
+  for (const [key, raw] of canvasMap.entries()) {
+    const parsedKey = parseRegisterKey(key);
+    if (!parsedKey) continue;
+    try {
+      const reg = JSON.parse(raw) as CanvasLwwRegister;
+      ops.push({
+        shapeId: parsedKey.shapeId,
+        field: parsedKey.field,
+        value: reg.value,
+        ts: reg.ts,
+      });
+    } catch {
+      // Ignore malformed register entries
+    }
+  }
+  return ops;
 }
 
 function encodePubSubEnvelope(nodeId: string, payload: Uint8Array): Uint8Array {
@@ -278,6 +313,36 @@ export class RoomManager {
 
     doc.on('update', updateHandler);
     awareness.on('update', awarenessUpdateHandler);
+
+    const canvasMap = doc.getMap<string>('canvas_registers');
+    canvasMap.observe((event, transaction) => {
+      if (transaction.origin === 'load') return;
+      const ops: CanvasOp[] = [];
+      for (const key of event.keysChanged) {
+        const raw = canvasMap.get(key);
+        const parsedKey = parseRegisterKey(key);
+        if (!raw || !parsedKey) continue;
+        try {
+          const reg = JSON.parse(raw) as CanvasLwwRegister;
+          ops.push({
+            shapeId: parsedKey.shapeId,
+            field: parsedKey.field,
+            value: reg.value,
+            ts: reg.ts,
+          });
+        } catch {
+          // Ignore malformed register entry
+        }
+      }
+      if (ops.length === 0) return;
+      const frame = encodeCanvasFrame({ type: 'ops', ops });
+      for (const conn of connections) {
+        if (conn === transaction.origin) continue;
+        if (conn.ws.readyState === conn.ws.OPEN) {
+          conn.ws.send(frame);
+        }
+      }
+    });
 
     const room: Room = {
       docId,
@@ -477,6 +542,15 @@ export class RoomManager {
       conn.ws.send(encodeAwarenessFrame(room.awareness, existingClients));
     }
 
+    // Send existing custom CRDT canvas state if present
+    const canvasMap = room.doc.getMap<string>('canvas_registers');
+    if (canvasMap.size > 0) {
+      const ops = collectCanvasOpsFromMap(canvasMap);
+      if (ops.length > 0) {
+        conn.ws.send(encodeCanvasFrame({ type: 'ops', ops }));
+      }
+    }
+
     return room;
   }
 
@@ -517,7 +591,68 @@ export class RoomManager {
       return;
     }
 
+    if (messageType === WS_MESSAGE_TYPE.CANVAS) {
+      this.metrics?.wsMessagesReceivedTotal.inc({ type: 'canvas' });
+      this.handleCanvasMessage(room, conn, decoder);
+      return;
+    }
+
     this.logger.debug({ docId: conn.docId, messageType }, 'Ignoring unsupported message type');
+  }
+
+  private handleCanvasMessage(room: Room, conn: RoomConnection, decoder: decoding.Decoder): void {
+    let rawJson: string;
+    try {
+      rawJson = decoding.readVarString(decoder);
+    } catch {
+      return;
+    }
+
+    let parsed: ReturnType<typeof canvasWireMessageSchema.safeParse>;
+    try {
+      parsed = canvasWireMessageSchema.safeParse(JSON.parse(rawJson));
+    } catch {
+      return;
+    }
+    if (!parsed.success) {
+      return;
+    }
+
+    const canvasMap = room.doc.getMap<string>('canvas_registers');
+    if (parsed.data.type === 'sync_req') {
+      const ops = collectCanvasOpsFromMap(canvasMap);
+      if (ops.length > 0 && conn.ws.readyState === conn.ws.OPEN) {
+        conn.ws.send(encodeCanvasFrame({ type: 'ops', ops }));
+      }
+      return;
+    }
+
+    if (!canEditRole(conn.role)) {
+      this.logger.debug(
+        { docId: conn.docId, userId: conn.userId, role: conn.role },
+        'Dropped mutating canvas ops from non-editor connection',
+      );
+      return;
+    }
+
+    room.doc.transact(() => {
+      for (const op of parsed.data.type === 'ops' ? parsed.data.ops : []) {
+        const key = makeRegisterKey(op.shapeId, op.field as CanvasOp['field']);
+        const existingRaw = canvasMap.get(key);
+        let shouldWrite = true;
+        if (existingRaw) {
+          try {
+            const existing = JSON.parse(existingRaw) as CanvasLwwRegister;
+            shouldWrite = compareLamportTs(op.ts, existing.ts) > 0;
+          } catch {
+            shouldWrite = true;
+          }
+        }
+        if (shouldWrite) {
+          canvasMap.set(key, JSON.stringify({ value: op.value, ts: op.ts }));
+        }
+      }
+    }, conn);
   }
 
   private handleSyncMessage(room: Room, conn: RoomConnection, decoder: decoding.Decoder): void {

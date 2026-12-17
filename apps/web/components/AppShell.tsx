@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FileText,
   FolderPlus,
+  LayoutGrid,
   LogOut,
   Pencil,
   Plus,
@@ -49,6 +50,7 @@ export function AppShell({
 
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [newDocTitle, setNewDocTitle] = useState('');
+  const [newDocType, setNewDocType] = useState<'doc' | 'canvas'>('doc');
   const [newDocDialogOpen, setNewDocDialogOpen] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [newWsDialogOpen, setNewWsDialogOpen] = useState(false);
@@ -103,10 +105,12 @@ export function AppShell({
   });
 
   const createDocMutation = useMutation({
-    mutationFn: (input: { workspaceId: string; title: string }) => api.createDocument(input),
+    mutationFn: (input: { workspaceId: string; title: string; type: 'doc' | 'canvas' }) =>
+      api.createDocument(input),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
       setNewDocTitle('');
+      setNewDocType('doc');
       setNewDocDialogOpen(false);
       notify(`Created "${res.document.title}"`, 'success');
       router.push(`/d/${res.document.id}`);
@@ -168,7 +172,11 @@ export function AppShell({
                   href={`/d/${doc.id}`}
                   className="flex min-w-0 flex-1 items-center gap-2 focus:outline-none focus-visible:underline"
                 >
-                  <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                  {doc.type === 'canvas' ? (
+                    <LayoutGrid className="h-4 w-4 shrink-0 text-blue-500" />
+                  ) : (
+                    <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
                   <span className="truncate">{doc.title}</span>
                 </Link>
                 <div className="flex shrink-0 items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
@@ -364,6 +372,7 @@ export function AppShell({
                 createDocMutation.mutate({
                   workspaceId: activeWorkspace.id,
                   title: newDocTitle.trim(),
+                  type: newDocType,
                 });
               }}
             >
@@ -375,6 +384,32 @@ export function AppShell({
                 onChange={(e) => setNewDocTitle(e.target.value)}
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
               />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewDocType('doc')}
+                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
+                    newDocType === 'doc'
+                      ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                      : 'border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Document
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewDocType('canvas')}
+                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
+                    newDocType === 'canvas'
+                      ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                      : 'border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Canvas Board
+                </button>
+              </div>
               <div className="flex justify-end gap-2">
                 <Dialog.Close asChild>
                   <button
