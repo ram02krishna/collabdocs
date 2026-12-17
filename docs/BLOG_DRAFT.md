@@ -12,11 +12,11 @@ When Gateway 2 spins up a room for a document that Gateway 1 is already serving,
 
 ### 2. Micro-Batching Without Breaking Local-First UX
 
-Persisting every keystroke directly to `doc_updates` creates row churn under burst typing. `PersistenceQueue` holds a 150ms flush window coalescing updates with `Y.mergeUpdates` while local peers immediately receive frames over WebSockets. In our benchmark of 120 rapid keystrokes (`scripts/bench/run-bench.ts`), 150ms batching cut storage appends from **120 writes down to 12 (-90%)** and stored bytes from **2,163 B to 1,191 B (-44.9%)**.
+Persisting every keystroke directly to `doc_updates` creates row churn under burst typing. `PersistenceQueue` holds a 150ms flush window coalescing updates with `Y.mergeUpdates` while local peers immediately receive frames over WebSockets.
 
 ### 3. Safe Advisory-Locked Compaction
 
-Naive compaction (`INSERT snapshot` followed by `DELETE FROM doc_updates WHERE doc_id = $1`) can delete rows inserted concurrently by an active gateway between read and delete. `apps/worker` takes `pg_try_advisory_xact_lock(hashtext(docId))`, merges the snapshot plus exact read IDs with `Y.encodeStateAsUpdate`, and deletes `WHERE id IN (...)` only for those exact IDs — turning 250 updates (`7,111 B`, `5.45 ms` replay) into a single `2,411 B` snapshot (`0.26 ms` replay).
+Naive compaction (`INSERT snapshot` followed by `DELETE FROM doc_updates WHERE doc_id = $1`) can delete rows inserted concurrently by an active gateway between read and delete. `apps/worker` takes `pg_try_advisory_xact_lock(hashtext(docId))`, merges the snapshot plus exact read IDs with `Y.encodeStateAsUpdate`, and deletes `WHERE id IN (...)` only for those exact IDs to keep cold document loads fast.
 
 ### 4. Instant Mid-Session RBAC Enforcement
 

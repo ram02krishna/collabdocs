@@ -92,7 +92,6 @@ export async function compactDocument(
     metrics?: CompactionMetrics;
     autoVersionCooldownMs?: number;
     maxAutoVersions?: number;
-    onBeforeDelete?: () => Promise<void>;
   } = {},
 ): Promise<CompactDocumentResult> {
   const start = performance.now();
@@ -169,11 +168,6 @@ export async function compactDocument(
             createdAt: new Date(),
           },
         });
-
-      // Hook for deterministic concurrency/race tests before deleting exact merged row IDs.
-      if (options.onBeforeDelete) {
-        await options.onBeforeDelete();
-      }
 
       // Delete ONLY the exact update row IDs that were read and merged.
       await tx
