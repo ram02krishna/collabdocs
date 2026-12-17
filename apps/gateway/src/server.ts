@@ -1,9 +1,10 @@
 import http from 'node:http';
-import { Counter, type Gauge } from 'prom-client';
+import type { Counter, Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { z } from 'zod';
 import type { DocStore } from '@collabdocs/db';
 import { AppError, WS_CLOSE_CODE, type Logger, type PubSub, type Role } from '@collabdocs/shared';
+import { createGatewayMetrics, type GatewayMetrics } from './metrics.js';
 import { MemoryUserRateLimiter, TokenBucket, type UserRateLimiter } from './rateLimit.js';
 import { RoomManager, type RoomConnection } from './roomManager.js';
 import { verifyGatewayTicket } from './ticketAuth.js';
@@ -36,6 +37,7 @@ export interface GatewayServerOptions {
   heartbeatIntervalMs?: number;
   persistQueueGauge?: Gauge<string>;
   slowConsumerCounter?: Counter<string>;
+  metrics?: GatewayMetrics;
 }
 
 export interface GatewayServer {
@@ -57,14 +59,9 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
   const slowConsumerMs = options.slowConsumerMs ?? DEFAULT_SLOW_CONSUMER_MS;
   const backpressureCheckIntervalMs = options.backpressureCheckIntervalMs ?? 1000;
+  const metrics = options.metrics ?? createGatewayMetrics();
 
-  const slowConsumerCounter =
-    options.slowConsumerCounter ??
-    new Counter({
-      name: 'collabdocs_gateway_slow_consumer_closes_total',
-      help: 'Total WebSocket connections closed due to sustained slow-consumer backpressure',
-      registers: [],
-    });
+  const slowConsumerCounter = options.slowConsumerCounter ?? metrics.wsSlowConsumerClosesTotal;
 
   const roomManager = new RoomManager({
     logger,
@@ -76,7 +73,8 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     batchWindowMs: options.batchWindowMs,
     maxDocBytes: options.maxDocBytes,
     maxConnectionsPerDoc: options.maxConnectionsPerDoc,
-    persistQueueGauge: options.persistQueueGauge,
+    persistQueueGauge: options.persistQueueGauge ?? metrics.persistQueueBytes,
+    metrics,
   });
 
   const restoreBodySchema = z.object({
@@ -89,6 +87,20 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     if (reqUrl.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (reqUrl.pathname === '/metrics') {
+      void metrics.registry
+        .metrics()
+        .then((body) => {
+          res.writeHead(200, { 'Content-Type': metrics.registry.contentType });
+          res.end(body);
+        })
+        .catch(() => {
+          res.writeHead(500);
+          res.end();
+        });
       return;
     }
 
@@ -268,6 +280,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
         userConnectionCounts.set(conn.userId, currentUserConns + 1);
         allConnections.add(conn);
+        metrics.wsConnectionsActive.set(allConnections.size);
 
         let msgChain: Promise<void> = Promise.resolve();
 
@@ -285,6 +298,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
                 { docId: conn.docId, userId: conn.userId, violations: conn.rateViolations },
                 'Closing connection for exceeding per-connection rate limit (4408)',
               );
+              metrics.wsRateLimitClosesTotal.inc();
               ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'Rate limit exceeded');
             }
             return;
@@ -306,6 +320,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
                   { docId: conn.docId, userId: conn.userId },
                   'Closing connection for exceeding per-user rate limit (4408)',
                 );
+                metrics.wsRateLimitClosesTotal.inc();
                 ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
               }
               return;
@@ -323,6 +338,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
                   { docId: conn.docId, userId: conn.userId },
                   'Closing connection for exceeding per-user rate limit (4408)',
                 );
+                metrics.wsRateLimitClosesTotal.inc();
                 ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
               }
               return;
@@ -346,6 +362,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
         ws.on('close', () => {
           allConnections.delete(conn);
+          metrics.wsConnectionsActive.set(allConnections.size);
           const remaining = (userConnectionCounts.get(conn.userId) ?? 1) - 1;
           if (remaining <= 0) {
             userConnectionCounts.delete(conn.userId);

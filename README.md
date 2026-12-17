@@ -17,9 +17,21 @@ A real-time collaborative block editor (Notion-lite) built with Next.js, TipTap,
    pnpm install
    pnpm typecheck
    pnpm lint
-   pnpm test
+   pnpm --filter @collabdocs/web build
    ```
 4. Run services in development:
    ```bash
    pnpm dev
    ```
+
+## Observability (Prometheus & Grafana)
+
+- **Metrics endpoints** (`prom-client`, internal network only; `/metrics` is blocked at Nginx):
+  - API: `http://localhost:4000/metrics`
+  - Gateway: `http://localhost:4001/metrics`
+  - Worker: `http://localhost:9092/metrics`
+- Start the full observability stack alongside the services:
+  ```bash
+  docker compose -f infra/docker-compose.yml --profile observability up -d
+  ```
+- Open Prometheus at `http://localhost:9090` and Grafana at `http://localhost:3001` (`admin` / `admin`) with the pre-provisioned **CollabDocs Real-Time Overview** dashboard.

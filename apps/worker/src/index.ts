@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { Registry } from 'prom-client';
+import { Registry, collectDefaultMetrics } from 'prom-client';
 import { createDb } from '@collabdocs/db';
 import { createLogger } from '@collabdocs/shared';
 import {
@@ -18,6 +18,7 @@ async function main(): Promise<void> {
 
   const dbClient = createDb(config.DATABASE_URL, { max: 5 });
   const registry = new Registry();
+  collectDefaultMetrics({ register: registry });
   const metrics = createCompactionMetrics(registry);
 
   const metricsServer = http.createServer(async (req, res) => {
