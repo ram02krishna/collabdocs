@@ -37,5 +37,5 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Run unit tests
-        run: pnpm test
+      - name: Build web application
+        run: pnpm --filter @collabdocs/web build

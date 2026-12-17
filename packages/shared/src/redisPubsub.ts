@@ -83,7 +83,7 @@ export class RedisPubSub implements PubSub {
       current.delete(handler);
       if (current.size === 0) {
         this.handlers.delete(channel);
-        if (!this.closed) {
+        if (!this.closed && this.sub.status === 'ready') {
           await this.sub.unsubscribe(channel).catch(() => undefined);
         }
       }
@@ -94,6 +94,23 @@ export class RedisPubSub implements PubSub {
     if (this.closed) return;
     this.closed = true;
     this.handlers.clear();
-    await Promise.allSettled([this.sub.quit(), this.pub.quit()]);
+
+    const closeClient = async (client: Redis): Promise<void> => {
+      if (client.status !== 'ready') {
+        client.disconnect();
+        return;
+      }
+      await Promise.race([
+        client.quit().catch(() => undefined),
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            client.disconnect();
+            resolve();
+          }, 500),
+        ),
+      ]);
+    };
+
+    await Promise.allSettled([closeClient(this.sub), closeClient(this.pub)]);
   }
 }
