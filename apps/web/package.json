@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@collabdocs/crdt": "workspace:*",
     "@collabdocs/shared": "workspace:*",
     "@radix-ui/react-dialog": "^1.1.6",
     "@radix-ui/react-dropdown-menu": "^2.1.6",

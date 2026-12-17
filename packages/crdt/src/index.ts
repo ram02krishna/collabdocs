@@ -1,2 +1,15 @@
-// Custom CRDTs for canvas mode (fractional indexing and LWW map) will be added in Phase 14.
-export const CRDT_PACKAGE_READY = true;
+export {
+  CanvasDoc,
+  compareLamportTs,
+  makeRegisterKey,
+  parseRegisterKey,
+  type CanvasField,
+  type CanvasLwwRegister,
+  type CanvasOp,
+  type CanvasRegisterMap,
+  type CanvasShape,
+  type CanvasShapeKind,
+  type LamportTs,
+} from './canvasDoc.js';
+
+export { generateKeyBetween, generateNKeysBetween } from './fractionalIndex.js';

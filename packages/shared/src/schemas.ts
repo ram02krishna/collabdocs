@@ -34,3 +34,27 @@ export const wsControlEventSchema = z.discriminatedUnion('type', [
 ]);
 
 export type WsControlEvent = z.infer<typeof wsControlEventSchema>;
+
+export const canvasLamportTsSchema = z.object({
+  lamport: z.number().int().nonnegative(),
+  clientId: z.string().min(1).max(128),
+});
+
+export const canvasOpSchema = z.object({
+  shapeId: z.string().min(1).max(128),
+  field: z.enum(['kind', 'x', 'y', 'width', 'height', 'fill', 'text', 'zIndex', 'deleted']),
+  value: z.unknown(),
+  ts: canvasLamportTsSchema,
+});
+
+export const canvasWireMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('ops'),
+    ops: z.array(canvasOpSchema).max(2000),
+  }),
+  z.object({
+    type: z.literal('sync_req'),
+  }),
+]);
+
+export type CanvasWireMessage = z.infer<typeof canvasWireMessageSchema>;
