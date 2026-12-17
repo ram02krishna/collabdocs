@@ -29,6 +29,7 @@ import {
   type WsControlEvent,
 } from '@collabdocs/shared';
 import { MemoryDocStore } from './docStore.js';
+import type { GatewayMetrics } from './metrics.js';
 import { PersistenceQueue } from './persistenceQueue.js';
 import type { TokenBucket } from './rateLimit.js';
 
@@ -75,6 +76,7 @@ export interface RoomManagerOptions {
   maxDocBytes?: number;
   maxConnectionsPerDoc?: number;
   persistQueueGauge?: Gauge<string>;
+  metrics?: GatewayMetrics;
 }
 
 function encodeSyncUpdateFrame(update: Uint8Array): Uint8Array {
@@ -145,6 +147,7 @@ export class RoomManager {
   private readonly maxDocBytes: number;
   private readonly maxConnectionsPerDoc: number;
   private readonly persistQueueGauge: Gauge<string>;
+  private readonly metrics?: GatewayMetrics;
   private totalQueuedBytes = 0;
 
   constructor(options: RoomManagerOptions) {
@@ -157,8 +160,10 @@ export class RoomManager {
     this.batchWindowMs = options.batchWindowMs ?? 150;
     this.maxDocBytes = options.maxDocBytes ?? MAX_RECONSTRUCTED_DOC_BYTES;
     this.maxConnectionsPerDoc = options.maxConnectionsPerDoc ?? 200;
+    this.metrics = options.metrics;
     this.persistQueueGauge =
       options.persistQueueGauge ??
+      options.metrics?.persistQueueBytes ??
       new Gauge({
         name: 'collabdocs_gateway_persist_queue_bytes',
         help: 'Total queued CRDT update bytes awaiting Postgres flush',
@@ -226,6 +231,7 @@ export class RoomManager {
         persistence.enqueue(update, userId);
 
         const envelope = encodePubSubEnvelope(this.nodeId, update);
+        this.metrics?.wsMessagesBroadcastTotal.inc({ channel: 'pubsub' });
         void this.pubsub.publish(docChannel(docId), envelope).catch((err: unknown) => {
           this.logger.warn({ err, docId }, 'Failed to publish doc update to PubSub');
         });
@@ -235,6 +241,7 @@ export class RoomManager {
       for (const conn of connections) {
         if (conn === origin) continue;
         if (conn.ws.readyState === conn.ws.OPEN) {
+          this.metrics?.wsMessagesBroadcastTotal.inc({ channel: 'local' });
           conn.ws.send(frame);
         }
       }
@@ -348,6 +355,7 @@ export class RoomManager {
     });
 
     this.rooms.set(docId, room);
+    this.metrics?.wsRoomsActive.set(this.rooms.size);
     this.logger.info({ docId, nodeId: this.nodeId }, 'Created room and loading persisted state');
     return room;
   }
@@ -496,11 +504,15 @@ export class RoomManager {
     }
 
     if (messageType === WS_MESSAGE_TYPE.SYNC) {
+      this.metrics?.wsMessagesReceivedTotal.inc({ type: 'sync' });
+      const syncStart = performance.now();
       this.handleSyncMessage(room, conn, decoder);
+      this.metrics?.syncPropagationDurationSeconds.observe((performance.now() - syncStart) / 1000);
       return;
     }
 
     if (messageType === WS_MESSAGE_TYPE.AWARENESS) {
+      this.metrics?.wsMessagesReceivedTotal.inc({ type: 'awareness' });
       this.handleAwarenessMessage(room, conn, decoder);
       return;
     }
@@ -631,6 +643,7 @@ export class RoomManager {
     room.awareness.destroy();
     room.doc.destroy();
     this.rooms.delete(docId);
+    this.metrics?.wsRoomsActive.set(this.rooms.size);
     this.logger.info({ docId, nodeId: this.nodeId }, 'Destroyed idle room');
   }
 

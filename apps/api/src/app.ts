@@ -7,6 +7,7 @@ import { pinoHttp } from 'pino-http';
 import type { Database } from '@collabdocs/db';
 import { AppError, MemoryPubSub, type Logger, type PubSub } from '@collabdocs/shared';
 import type { ApiConfig } from './config.js';
+import { createApiMetrics, type ApiMetrics } from './metrics.js';
 import { FixedWindowRateLimiter, type RateLimiter } from './lib/rateLimit.js';
 import { S3ObjectStorage, type ObjectStorage } from './lib/s3.js';
 import { createRequireAuth } from './middleware/auth.js';
@@ -29,6 +30,7 @@ export interface CreateAppDeps {
   storage?: ObjectStorage;
   ipRateLimiter?: RateLimiter;
   emailRateLimiter?: RateLimiter;
+  metrics?: ApiMetrics;
 }
 
 export function createApp(deps: CreateAppDeps): Application {
@@ -37,6 +39,7 @@ export function createApp(deps: CreateAppDeps): Application {
   const storage = deps.storage ?? new S3ObjectStorage(config);
   const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
   const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
+  const metrics = deps.metrics ?? createApiMetrics();
 
   const app = express();
   app.set('trust proxy', 1);
@@ -50,6 +53,25 @@ export function createApp(deps: CreateAppDeps): Application {
   );
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
+  app.use((req, res, next) => {
+    const start = performance.now();
+    res.on('finish', () => {
+      const routePath =
+        req.route && typeof req.route.path === 'string'
+          ? `${req.baseUrl}${req.route.path}`
+          : req.path === '/healthz' || req.path === '/readyz' || req.path === '/metrics'
+            ? req.path
+            : 'unmatched';
+      const labels = {
+        method: req.method,
+        route: routePath,
+        status_code: String(res.statusCode),
+      };
+      metrics.httpRequestsTotal.inc(labels);
+      metrics.httpRequestDurationSeconds.observe(labels, (performance.now() - start) / 1000);
+    });
+    next();
+  });
   app.use(
     pinoHttp({
       logger,
@@ -67,6 +89,15 @@ export function createApp(deps: CreateAppDeps): Application {
 
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ ok: true });
+  });
+
+  app.get('/metrics', async (_req, res, next) => {
+    try {
+      res.setHeader('Content-Type', metrics.registry.contentType);
+      res.status(200).send(await metrics.registry.metrics());
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.get('/readyz', async (_req, res) => {

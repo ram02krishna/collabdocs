@@ -1,0 +1,112 @@
+{
+  "id": null,
+  "uid": "collabdocs-overview",
+  "title": "CollabDocs Real-Time Overview",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Active WebSocket Connections & Rooms",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(collabdocs_gateway_ws_connections_active)",
+          "legendFormat": "Active WS Connections",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(collabdocs_gateway_rooms_active)",
+          "legendFormat": "Active Document Rooms",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Sync Propagation Latency (p50 / p95 / p99)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(collabdocs_gateway_sync_propagation_duration_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(collabdocs_gateway_sync_propagation_duration_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(collabdocs_gateway_sync_propagation_duration_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP API Request Rate & p95 Latency",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(collabdocs_api_http_requests_total[1m])) by (status_code)",
+          "legendFormat": "HTTP {{status_code}} req/s",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(collabdocs_api_http_request_duration_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p95 Latency (s)",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Persistence Queue Bytes & Protection Closes",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum(collabdocs_gateway_persist_queue_bytes)",
+          "legendFormat": "Queued CRDT Bytes",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(collabdocs_gateway_rate_limit_closes_total[1m]))",
+          "legendFormat": "Rate-Limit Closes /s",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(collabdocs_gateway_slow_consumer_closes_total[1m]))",
+          "legendFormat": "Slow-Consumer Closes /s",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Worker Snapshot Compaction Throughput & Compression Ratio",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "expr": "rate(collabdocs_worker_compaction_rows_merged_total[5m])",
+          "legendFormat": "Rows Merged /s",
+          "refId": "A"
+        },
+        {
+          "expr": "increase(collabdocs_worker_compaction_bytes_after_total[5m]) / clamp_min(increase(collabdocs_worker_compaction_bytes_before_total[5m]), 1)",
+          "legendFormat": "Size After / Before Ratio",
+          "refId": "B"
+        }
+      ]
+    }
+  ]
+}

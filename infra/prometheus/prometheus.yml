@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: 'collabdocs-api'
+    static_configs:
+      - targets: ['api:4000']
+
+  - job_name: 'collabdocs-gateway'
+    static_configs:
+      - targets:
+          - 'gateway-1:4001'
+          - 'gateway-2:4001'
+          - 'gateway-3:4001'
+
+  - job_name: 'collabdocs-worker'
+    static_configs:
+      - targets: ['worker:9092']
