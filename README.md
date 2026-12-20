@@ -4,22 +4,28 @@ CollabDocs is a final-year computer science project: a real-time collaborative b
 
 ## Key Features
 
-- **Real-Time Rich Text Collaboration**: TipTap v3 block editor synchronized via Yjs CRDT updates over WebSockets, with `y-indexeddb` offline storage and live collaborator carets.
-- **Collaborative Canvas Mode**: Vector whiteboard (`@collabdocs/crdt`) supporting rectangles, ellipses, sticky notes, and text boxes using a custom Last-Write-Wins (LWW) Element-Map CRDT with Lamport timestamps and base-62 fractional z-ordering.
-- **Rich Blocks & Media Uploads**: `/` slash command menu, callouts, language-tagged code blocks, tables, task lists, and presigned MinIO/S3 image uploads.
-- **Comments, Search & Version History**: Anchored inline comments (`Y.RelativePosition`), full-text Postgres `tsvector` search (`Ctrl/Cmd+K`), collaborator follow mode, Markdown export, automatic snapshot compaction (`apps/worker`), and version restore.
-- **Authentication & Access Control**: Argon2id password hashing, JWT access tokens with rotating refresh tokens, single-use WebSocket tickets, per-document roles (`owner`, `editor`, `commenter`, `viewer`), and live permission updates.
+- **Real-Time Rich Text Collaboration**: TipTap v3 block editor synchronized via Yjs CRDT updates over WebSockets, with `y-indexeddb` offline storage, live collaborator carets, Notion-style formatting toolbar, text/background colors, clickable Document Outline (`H1`–`H3`), and word/reading-time stats.
+- **Code Blocks with Syntax Highlighting**: 32 language options with VS Code Dark+ syntax highlighting, proper `Tab` / `Shift+Tab` indentation, smart `Enter` auto-indent, one-click **Format**, and copy/delete controls.
+- **Collaborative Canvas Mode**: Vector whiteboard (`@collabdocs/crdt`) supporting rectangles, diamonds, ellipses, arrows, lines, pen, sticky notes, text boxes, Clean/Sketch/Chalkboard modes, monochrome mode, eraser trail animations, and SVG/PNG/JSON export using a custom LWW Element-Map CRDT with Lamport timestamps and base-62 fractional z-ordering.
+- **Rich Blocks & Media Uploads**: `/` slash command menu, callouts (`info`, `warn`, `success`, `danger`), tables, task lists, Markdown export/print, and presigned MinIO/S3 image uploads.
+- **Comments, Trash, Search & Version History**: Anchored inline comments (`Y.RelativePosition`) with `Open` / `Resolved` / `All` filters, dedicated **Trash** page (`/trash`) with restore and empty-trash controls, full-text Postgres `tsvector` search (`Ctrl/Cmd+K`) with recent docs, collaborator follow mode, automatic snapshot compaction (`apps/worker`), and version restore.
+- **Authentication, Google OAuth & Account Management**: Argon2id password hashing, mandatory Email OTP verification during registration, OTP-based Forgot Password reset, Resend email delivery, **Sign in with Google** and link/unlink in **Settings** (`/settings`), editable display name, sign out other devices, JWT access tokens with rotating refresh tokens, single-use WebSocket tickets, and per-document roles (`owner`, `editor`, `commenter`, `viewer`).
+- **Polished Workspace UX**: Inline document & workspace rename, refined light & dark themes, keyboard shortcuts modal (`Ctrl+/`), and responsive mobile drawer support.
 
 ## Tech Stack
 
 | Layer                              | Technologies                                                                                |
 | ---------------------------------- | ------------------------------------------------------------------------------------------- |
 | Frontend (`apps/web`)              | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, TipTap v3, Yjs, TanStack Query |
-| REST API (`apps/api`)              | Express, Zod validation, Prisma ORM, Argon2id, `jose` JWTs                                  |
+| REST API (`apps/api`)              | Express, Zod validation, Prisma ORM, Argon2id, `jose` JWTs, Resend email API, Google OAuth  |
 | WebSocket Gateway (`apps/gateway`) | `ws`, `y-protocols`, Redis PubSub, token-bucket rate limiting                               |
 | Background Worker (`apps/worker`)  | PostgreSQL snapshot compaction (`pg_try_advisory_xact_lock`), FTS indexing                  |
 | Shared Packages                    | `@collabdocs/shared`, `@collabdocs/db`, `@collabdocs/crdt`                                  |
 | Infrastructure                     | PostgreSQL 16, Redis 7, MinIO, Nginx, Prometheus, Grafana                                   |
+
+## Architecture
+
+![CollabDocs System Architecture](./docs/images/architecture.jpg)
 
 ## Project Structure
 
@@ -40,10 +46,13 @@ collabdocs/
 
 ## Running Locally
 
-1. Copy `.env.example` to `.env`:
+1. Copy `.env.example` to `.env` and fill in your secrets (the API automatically loads root `.env` on startup):
    ```bash
    cp .env.example .env
    ```
+   Optional auth integrations:
+   - **Email OTP & Forgot Password**: set `RESEND_API_KEY`, `EMAIL_FROM`, and `OTP_SECRET`
+   - **Google Sign-In & Linking**: set `GOOGLE_CLIENT_ID` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
 2. Start PostgreSQL, Redis, and MinIO:
    ```bash
    docker compose -f infra/docker-compose.yml up -d postgres redis minio minio-init

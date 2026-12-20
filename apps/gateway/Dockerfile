@@ -1,5 +1,5 @@
 FROM node:22-alpine AS base
-RUN corepack enable
+RUN apk add --no-cache openssl && corepack enable
 WORKDIR /app
 
 FROM base AS deps
@@ -22,6 +22,7 @@ RUN pnpm --filter @collabdocs/shared build && \
     pnpm --filter @collabdocs/gateway build
 
 FROM node:22-alpine AS runner
+RUN apk add --no-cache openssl
 WORKDIR /app
 ENV NODE_ENV=production
 RUN addgroup -S app && adduser -S app -G app
