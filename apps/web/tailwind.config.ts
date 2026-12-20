@@ -25,7 +25,11 @@ const config: Config = {
           ink: token('brand-ink'),
           line: token('brand-line'),
         },
-        danger: { DEFAULT: token('danger'), soft: token('danger-soft') },
+        danger: {
+          DEFAULT: token('danger'),
+          solid: token('danger-solid'),
+          soft: token('danger-soft'),
+        },
         success: { DEFAULT: token('success'), soft: token('success-soft') },
         warn: { DEFAULT: token('warn'), soft: token('warn-soft') },
       },

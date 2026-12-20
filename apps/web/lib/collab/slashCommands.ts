@@ -61,6 +61,24 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     keywords: ['callout', 'note', 'info', 'banner'],
   },
   {
+    id: 'calloutWarn',
+    label: 'Warning callout',
+    description: 'Highlighted warning box',
+    keywords: ['warning', 'warn', 'alert', 'callout'],
+  },
+  {
+    id: 'calloutSuccess',
+    label: 'Success callout',
+    description: 'Highlighted tip or success box',
+    keywords: ['success', 'tip', 'done', 'callout'],
+  },
+  {
+    id: 'calloutDanger',
+    label: 'Danger callout',
+    description: 'Highlighted error or danger box',
+    keywords: ['danger', 'error', 'caution', 'callout'],
+  },
+  {
     id: 'divider',
     label: 'Divider',
     description: 'Horizontal rule (---)',
@@ -77,6 +95,18 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     label: 'Image',
     description: 'Upload an image (PNG, JPEG, WebP, GIF)',
     keywords: ['image', 'img', 'photo', 'upload'],
+  },
+  {
+    id: 'clearFormatting',
+    label: 'Clear formatting',
+    description: 'Strip bold, italic, links, and inline styles',
+    keywords: ['clear', 'reset', 'plain', 'format'],
+  },
+  {
+    id: 'deleteBlock',
+    label: 'Delete block',
+    description: 'Remove the current block or element',
+    keywords: ['delete', 'remove', 'trash', 'clear'],
   },
 ];
 

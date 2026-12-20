@@ -64,21 +64,21 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
       {open && (
         <aside
           aria-label="Version history"
-          className="fixed inset-y-0 right-0 z-40 flex w-full max-w-sm animate-slide-in-right flex-col bg-surface shadow-pop"
+          className="fixed bottom-0 right-0 top-14 z-30 flex w-full max-w-xs animate-slide-in-right flex-col border-l border-line bg-surface shadow-pop"
         >
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
-            <div className="flex items-center gap-2 font-semibold">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-3.5">
+            <div className="flex items-center gap-2 text-sm font-semibold">
               <History className="h-4 w-4 text-brand-ink" />
               <span>Version history</span>
             </div>
-            <IconButton label="Close history" onClick={() => onOpenChange(false)}>
+            <IconButton label="Close history" size="sm" onClick={() => onOpenChange(false)}>
               <X className="h-4 w-4" />
             </IconButton>
           </div>
 
           {canEdit && (
             <form
-              className="flex gap-2 border-b border-line p-3"
+              className="flex gap-1.5 border-b border-line p-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!label.trim()) return;
@@ -91,10 +91,11 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                 maxLength={120}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                className="h-9 min-w-0 flex-1 rounded-[10px] border border-line-strong bg-surface px-3 text-sm shadow-card placeholder:text-faint focus:border-brand focus:shadow-ring focus:outline-none"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2.5 text-xs shadow-card placeholder:text-faint focus:border-brand focus:shadow-ring focus:outline-none"
               />
               <Button
                 type="submit"
+                size="sm"
                 variant="primary"
                 loading={createMutation.isPending}
                 disabled={!label.trim()}
@@ -104,14 +105,14 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
             </form>
           )}
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div className="flex-1 overflow-y-auto p-2">
             {isLoading ? (
-              <div className="space-y-2">
-                <div className="h-14 animate-pulse rounded-xl bg-subtle" />
-                <div className="h-14 animate-pulse rounded-xl bg-subtle" />
+              <div className="space-y-1.5">
+                <div className="h-10 animate-pulse rounded-lg bg-subtle" />
+                <div className="h-10 animate-pulse rounded-lg bg-subtle" />
               </div>
             ) : versionsData && versionsData.length > 0 ? (
-              <ul className="space-y-2">
+              <ul className="space-y-1">
                 {versionsData.map((v) => {
                   const active = selectedId === v.id;
                   return (
@@ -121,31 +122,33 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                         onClick={() => setSelectedId(v.id)}
                         aria-pressed={active}
                         className={cn(
-                          'w-full rounded-2xl border p-3.5 text-left text-sm transition-all',
+                          'flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
                           active
-                            ? 'border-brand bg-brand-soft shadow-card'
-                            : 'border-line bg-surface hover:border-brand-line hover:bg-subtle',
+                            ? 'border-brand/60 bg-brand-soft/80'
+                            : 'border-transparent hover:bg-subtle',
                         )}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium">{v.label ?? 'Auto snapshot'}</span>
-                          <span
-                            className={cn(
-                              'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                              v.kind === 'manual'
-                                ? 'bg-brand-soft text-brand-ink'
-                                : 'bg-subtle text-muted',
-                            )}
+                        <div className="min-w-0">
+                          <div className="truncate text-[13px] font-medium leading-tight">
+                            {v.label ?? 'Auto snapshot'}
+                          </div>
+                          <div
+                            className="mt-0.5 text-[11px] text-muted"
+                            title={new Date(v.createdAt).toLocaleString()}
                           >
-                            {v.kind}
-                          </span>
+                            {timeAgo(v.createdAt)}
+                          </div>
                         </div>
-                        <div
-                          className="mt-1 text-xs text-muted"
-                          title={new Date(v.createdAt).toLocaleString()}
+                        <span
+                          className={cn(
+                            'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                            v.kind === 'manual'
+                              ? 'bg-brand-soft text-brand-ink'
+                              : 'bg-subtle text-muted',
+                          )}
                         >
-                          {timeAgo(v.createdAt)}
-                        </div>
+                          {v.kind}
+                        </span>
                       </button>
                     </li>
                   );
@@ -182,7 +185,17 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                 )}
               </div>
               <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed">
-                {previewLoading ? 'Loading preview…' : previewData?.plainText || '(Empty document)'}
+                {previewLoading ? (
+                  <div className="space-y-2 py-1" aria-label="Loading preview">
+                    <div className="h-3 w-3/4 animate-pulse rounded bg-subtle" />
+                    <div className="h-3 w-full animate-pulse rounded bg-subtle" />
+                    <div className="h-3 w-2/3 animate-pulse rounded bg-subtle" />
+                  </div>
+                ) : (
+                  previewData?.plainText || (
+                    <span className="italic text-muted">Empty document</span>
+                  )
+                )}
               </div>
             </div>
           )}

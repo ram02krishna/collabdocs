@@ -7,9 +7,10 @@ import { useAuth } from '@/components/AuthProvider';
 import { Badge, Button, EmptyState, Input, Segmented } from '@/components/ui';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import type { ApiDocument } from '@/lib/api';
-import { cn, timeAgo } from '@/lib/cn';
+import { timeAgo } from '@/lib/cn';
 
 type Filter = 'all' | 'doc' | 'canvas';
+type SortKey = 'recent' | 'name';
 
 /** Small deterministic hash so each card's preview art is stable but varied. */
 function hash(id: string): number {
@@ -98,13 +99,17 @@ function DocArt({ id }: { id: string }) {
   );
 }
 
-function DocCard({ doc }: { doc: ApiDocument }) {
+function DocCard({ doc, index = 0 }: { doc: ApiDocument; index?: number }) {
   const isCanvas = doc.type === 'canvas';
   const Icon = isCanvas ? LayoutGrid : FileText;
   return (
     <Link
       href={`/d/${doc.id}`}
-      className="group flex flex-col overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pop hover:ring-brand/40"
+      style={{
+        animationDelay: `${Math.min(index, 7) * 35}ms`,
+        animationFillMode: 'both',
+      }}
+      className="group flex animate-slide-up flex-col overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pop hover:ring-brand/40"
     >
       <div className="h-32 overflow-hidden border-b border-line">
         <div className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]">
@@ -112,12 +117,7 @@ function DocCard({ doc }: { doc: ApiDocument }) {
         </div>
       </div>
       <div className="flex items-start gap-3 p-3.5">
-        <span
-          className={cn(
-            'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
-            isCanvas ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
-          )}
-        >
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-subtle text-muted transition-colors group-hover:bg-brand-soft group-hover:text-brand-ink">
           <Icon className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
@@ -155,6 +155,7 @@ export default function HomePage() {
   const [title, setTitle] = useState('');
   const [creating, setCreating] = useState<'doc' | 'canvas' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<SortKey>('recent');
 
   async function create(type: 'doc' | 'canvas', e?: FormEvent) {
     e?.preventDefault();
@@ -172,14 +173,22 @@ export default function HomePage() {
     }
   }
 
-  const visible = useMemo(
-    () => documents.filter((d) => filter === 'all' || d.type === filter),
-    [documents, filter],
-  );
-  const visibleShared = useMemo(
-    () => sharedDocuments.filter((d) => filter === 'all' || d.type === filter),
-    [sharedDocuments, filter],
-  );
+  const visible = useMemo(() => {
+    const filtered = documents.filter((d) => filter === 'all' || d.type === filter);
+    return [...filtered].sort((a, b) =>
+      sort === 'name'
+        ? a.title.localeCompare(b.title)
+        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [documents, filter, sort]);
+  const visibleShared = useMemo(() => {
+    const filtered = sharedDocuments.filter((d) => filter === 'all' || d.type === filter);
+    return [...filtered].sort((a, b) =>
+      sort === 'name'
+        ? a.title.localeCompare(b.title)
+        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [sharedDocuments, filter, sort]);
 
   const firstName = user?.name.split(' ')[0] ?? '';
 
@@ -238,23 +247,34 @@ export default function HomePage() {
           <h2 id="recent-heading" className="text-lg font-semibold tracking-tight">
             In this workspace
           </h2>
-          <Segmented<Filter>
-            label="Filter by type"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: 'All', content: 'All' },
-              { value: 'doc', label: 'Documents', content: 'Documents' },
-              { value: 'canvas', label: 'Canvases', content: 'Canvases' },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented<Filter>
+              label="Filter by type"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: 'All', content: 'All' },
+                { value: 'doc', label: 'Documents', content: 'Documents' },
+                { value: 'canvas', label: 'Canvases', content: 'Canvases' },
+              ]}
+            />
+            <Segmented<SortKey>
+              label="Sort documents"
+              value={sort}
+              onChange={setSort}
+              options={[
+                { value: 'recent', label: 'Recent', content: 'Recent' },
+                { value: 'name', label: 'Name', content: 'Name' },
+              ]}
+            />
+          </div>
         </div>
         {documentsLoading ? (
           <CardGridSkeleton />
         ) : visible.length > 0 ? (
           <div className={GRID}>
-            {visible.map((doc) => (
-              <DocCard key={doc.id} doc={doc} />
+            {visible.map((doc, i) => (
+              <DocCard key={doc.id} doc={doc} index={i} />
             ))}
           </div>
         ) : (
@@ -285,8 +305,8 @@ export default function HomePage() {
             <Users className="h-5 w-5 text-muted" /> Shared with me
           </h2>
           <div className={GRID}>
-            {visibleShared.map((doc) => (
-              <DocCard key={doc.id} doc={doc} />
+            {visibleShared.map((doc, i) => (
+              <DocCard key={doc.id} doc={doc} index={i} />
             ))}
           </div>
         </section>

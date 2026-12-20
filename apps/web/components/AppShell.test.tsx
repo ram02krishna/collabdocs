@@ -188,7 +188,7 @@ describe('AppShell', () => {
     expect(screen.queryByRole('menuitem', { name: 'Delete workspace' })).toBeNull();
   });
 
-  it('opens trash modal and workspace members modal from sidebar controls', async () => {
+  it('links to the trash page and opens workspace members modal from sidebar controls', async () => {
     render(
       <AppShell>
         <div />
@@ -196,10 +196,9 @@ describe('AppShell', () => {
       { wrapper: Wrapper },
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Trash' }));
-    expect(await screen.findByText('Trash is empty')).toBeTruthy();
+    const trashLink = screen.getByRole('link', { name: 'Trash' });
+    expect(trashLink.getAttribute('href')).toBe('/trash');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Workspace members' }));
     expect(await screen.findByText('Acme members')).toBeTruthy();
   });

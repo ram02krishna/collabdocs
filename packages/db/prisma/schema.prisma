@@ -10,11 +10,15 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email        String   @unique(map: "users_email_unique") @db.Citext
-  name         String
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String    @unique(map: "users_email_unique") @db.Citext
+  name            String
+  passwordHash    String?   @map("password_hash")
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  googleId        String?   @unique(map: "users_google_id_unique") @map("google_id")
+  googleEmail     String?   @map("google_email")
+  avatarUrl       String?   @map("avatar_url")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   refreshTokens        RefreshToken[]
   ownedWorkspaces      Workspace[]
@@ -27,6 +31,22 @@ model User {
   assets               Asset[]
 
   @@map("users")
+}
+
+model EmailOtp {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email       String    @db.Citext
+  purpose     String
+  codeHash    String    @map("code_hash")
+  payload     Json?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt  DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([email, purpose], map: "email_otps_email_purpose_idx")
+  @@map("email_otps")
 }
 
 model RefreshToken {

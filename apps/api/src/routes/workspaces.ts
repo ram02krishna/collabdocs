@@ -110,6 +110,26 @@ export function createWorkspacesRouter(
     }),
   );
 
+  router.patch(
+    '/:id',
+    validateParams(workspaceIdParam),
+    validateBody(createWorkspaceSchema),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof workspaceIdParam>;
+      const body = req.body as z.infer<typeof createWorkspaceSchema>;
+
+      await requireWorkspaceOwner(id, user.id);
+
+      const updated = await db.workspace.update({
+        where: { id },
+        data: { name: body.name },
+      });
+
+      res.status(200).json({ workspace: { ...updated, role: 'owner' as const } });
+    }),
+  );
+
   router.get(
     '/:id/members',
     validateParams(workspaceIdParam),

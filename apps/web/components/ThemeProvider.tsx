@@ -80,13 +80,13 @@ const OPTIONS: Array<{ value: ThemeChoice; label: string; Icon: typeof Sun }> = 
   { value: 'dark', label: 'Dark', Icon: Moon },
 ];
 
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({ className, showLabels = false }: { className?: string; showLabels?: boolean }) {
   const { choice, setChoice } = useTheme();
   return (
     <div
       role="radiogroup"
       aria-label="Theme"
-      className={cn('inline-flex rounded-[10px] bg-subtle p-0.5', className)}
+      className={cn('inline-flex items-center gap-0.5 rounded-[10px] bg-subtle p-0.5', className)}
     >
       {OPTIONS.map(({ value, label, Icon }) => (
         <button
@@ -98,11 +98,12 @@ export function ThemeToggle({ className }: { className?: string }) {
           title={label}
           onClick={() => setChoice(value)}
           className={cn(
-            'rounded-lg p-1.5 transition-all',
+            'inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-all',
             choice === value ? 'bg-surface text-fg shadow-card' : 'text-faint hover:text-fg',
           )}
         >
-          <Icon className="h-3.5 w-3.5" />
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          {showLabels ? <span>{label}</span> : null}
         </button>
       ))}
     </div>

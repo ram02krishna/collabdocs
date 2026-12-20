@@ -7,18 +7,20 @@ import {
   FileText,
   FolderPlus,
   Home,
+  Keyboard,
   LayoutGrid,
   LogOut,
   PanelLeft,
   Pencil,
   Plus,
   Search,
+  Settings,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   createContext,
   useContext,
@@ -34,8 +36,8 @@ import { useAuth } from './AuthProvider';
 import { SearchPalette } from './SearchPalette';
 import { ThemeToggle } from './ThemeProvider';
 import { TOPBAR_ACTIONS_ID, TOPBAR_SLOT_ID } from './TopBar';
-import { TrashModal } from './TrashModal';
 import { WorkspaceMembersModal } from './WorkspaceMembersModal';
+import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import {
   Avatar,
   Button,
@@ -99,7 +101,7 @@ function DocIcon({
       aria-hidden
       className={cn(
         'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md transition-colors',
-        type === 'canvas' || active ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
+        active ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
         className,
       )}
     >
@@ -112,7 +114,7 @@ interface SidebarProps {
   onNewDoc: (type: 'doc' | 'canvas') => void;
   onNewWorkspace: () => void;
   onOpenMembers: () => void;
-  onOpenTrash: () => void;
+  onRenameWorkspace: (id: string, name: string) => Promise<void>;
   onDeleteWorkspace: (workspace: ApiWorkspace) => void;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (doc: ApiDocument) => void;
@@ -131,7 +133,7 @@ function SidebarContent({
   onNewDoc,
   onNewWorkspace,
   onOpenMembers,
-  onOpenTrash,
+  onRenameWorkspace,
   onDeleteWorkspace,
   onRename,
   onDelete,
@@ -141,6 +143,9 @@ function SidebarContent({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [editingWsId, setEditingWsId] = useState<string | null>(null);
+  const [editingWsName, setEditingWsName] = useState('');
+  const [savingWsId, setSavingWsId] = useState<string | null>(null);
   const {
     workspaces,
     workspacesLoading,
@@ -162,6 +167,28 @@ function SidebarContent({
   function cancelRename() {
     setEditingId(null);
     setEditingTitle('');
+  }
+
+  function cancelWsRename() {
+    setEditingWsId(null);
+    setEditingWsName('');
+  }
+
+  async function commitWsRename(ws: ApiWorkspace) {
+    const next = editingWsName.trim();
+    if (!next || next === ws.name) {
+      cancelWsRename();
+      return;
+    }
+    setSavingWsId(ws.id);
+    try {
+      await onRenameWorkspace(ws.id, next);
+      cancelWsRename();
+    } catch {
+      // toast surfaced by provider
+    } finally {
+      setSavingWsId(null);
+    }
   }
 
   async function commitRename(doc: ApiDocument) {
@@ -219,7 +246,7 @@ function SidebarContent({
                     onBlur={() => {
                       if (savingId !== doc.id) void commitRename(doc);
                     }}
-                    className="h-7 min-w-0 flex-1 bg-transparent text-sm text-fg focus:outline-none"
+                    className="h-7 min-w-0 flex-1 bg-transparent text-sm text-fg focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
                   />
                   <IconButton
                     type="submit"
@@ -332,7 +359,13 @@ function SidebarContent({
           {workspacesLoading ? (
             <div className="h-11 animate-pulse rounded-xl bg-subtle" />
           ) : workspaces.length > 0 ? (
-            <Menu open={wsMenuOpen} onOpenChange={setWsMenuOpen}>
+            <Menu
+              open={wsMenuOpen}
+              onOpenChange={(open) => {
+                setWsMenuOpen(open);
+                if (!open) cancelWsRename();
+              }}
+            >
               <MenuTrigger asChild>
                 <button
                   type="button"
@@ -361,6 +394,60 @@ function SidebarContent({
                 <div className="space-y-0.5">
                   {workspaces.map((ws) => {
                     const selected = ws.id === activeWorkspace?.id;
+                    if (editingWsId === ws.id) {
+                      return (
+                        <form
+                          key={ws.id}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void commitWsRename(ws);
+                          }}
+                          className="flex h-10 items-center gap-1.5 rounded-[10px] border border-brand bg-surface px-1.5 shadow-ring"
+                        >
+                          <span
+                            aria-hidden
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle text-[11px] font-bold text-muted"
+                          >
+                            {(editingWsName.trim() || ws.name).charAt(0).toUpperCase()}
+                          </span>
+                          <input
+                            autoFocus
+                            maxLength={100}
+                            value={editingWsName}
+                            aria-label={`Rename workspace ${ws.name} input`}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => setEditingWsName(e.target.value)}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelWsRename();
+                              }
+                            }}
+                            className="h-7 min-w-0 flex-1 bg-transparent text-sm text-fg focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                          />
+                          <IconButton
+                            type="submit"
+                            label="Save workspace name"
+                            size="sm"
+                            noTooltip
+                            onMouseDown={(e) => e.preventDefault()}
+                            disabled={!editingWsName.trim() || savingWsId === ws.id}
+                          >
+                            <Check className="h-3.5 w-3.5 text-brand-ink" />
+                          </IconButton>
+                          <IconButton
+                            label="Cancel workspace rename"
+                            size="sm"
+                            noTooltip
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={cancelWsRename}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </form>
+                      );
+                    }
                     return (
                       <div key={ws.id} className="group/ws flex items-center gap-1">
                         <MenuItem
@@ -396,19 +483,31 @@ function SidebarContent({
                           </span>
                         </MenuItem>
                         {isOwnerRole(ws.role) ? (
-                          <IconButton
-                            label={`Delete workspace ${ws.name}`}
-                            size="md"
-                            tone="danger"
-                            noTooltip
-                            onClick={() => {
-                              setWsMenuOpen(false);
-                              onDeleteWorkspace(ws);
-                            }}
-                            className="mr-0.5"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </IconButton>
+                          <div className="mr-0.5 flex shrink-0 items-center gap-0.5">
+                            <IconButton
+                              label={`Rename workspace ${ws.name}`}
+                              size="sm"
+                              noTooltip
+                              onClick={() => {
+                                setEditingWsId(ws.id);
+                                setEditingWsName(ws.name);
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </IconButton>
+                            <IconButton
+                              label={`Delete workspace ${ws.name}`}
+                              size="sm"
+                              tone="danger"
+                              noTooltip
+                              onClick={() => {
+                                setWsMenuOpen(false);
+                                onDeleteWorkspace(ws);
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </div>
                         ) : null}
                       </div>
                     );
@@ -523,19 +622,30 @@ function SidebarContent({
       </nav>
 
       <div className="shrink-0 border-t border-line p-2.5">
-        <button
-          type="button"
-          onClick={onOpenTrash}
-          className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm text-muted transition hover:bg-subtle hover:text-fg"
+        <Link
+          href="/trash"
+          className={cn(
+            'flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm transition',
+            pathname === '/trash'
+              ? 'bg-brand-soft font-medium text-brand-ink'
+              : 'text-muted hover:bg-subtle hover:text-fg',
+          )}
         >
           <Trash2 className="h-4 w-4 shrink-0" />
           <span className="flex-1 text-left">Trash</span>
           {trashedDocuments.length > 0 ? (
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-fg">
+            <span
+              className={cn(
+                'rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                pathname === '/trash'
+                  ? 'bg-surface/80 text-brand-ink'
+                  : 'bg-subtle text-fg',
+              )}
+            >
               {trashedDocuments.length}
             </span>
           ) : null}
-        </button>
+        </Link>
       </div>
     </div>
   );
@@ -543,11 +653,13 @@ function SidebarContent({
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, isLoading: authLoading, logout } = useAuth();
   const {
     activeWorkspace,
     createDocument,
     createWorkspace,
+    renameWorkspace,
     deleteWorkspace,
     renameDocument,
     deleteDocument,
@@ -591,7 +703,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [membersOpen, setMembersOpen] = useState(false);
-  const [trashOpen, setTrashOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [deleteWsTarget, setDeleteWsTarget] = useState<ApiWorkspace | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApiDocument | null>(null);
   const [busy, setBusy] = useState(false);
@@ -605,6 +717,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -645,7 +760,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       }}
       onNewWorkspace={() => setNewWsOpen(true)}
       onOpenMembers={() => setMembersOpen(true)}
-      onOpenTrash={() => setTrashOpen(true)}
+      onRenameWorkspace={renameWorkspace}
       onDeleteWorkspace={setDeleteWsTarget}
       onRename={renameDocument}
       onDelete={setDeleteTarget}
@@ -690,6 +805,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
             <Dialog.Content
               aria-describedby={undefined}
+              tabIndex={-1}
+              onOpenAutoFocus={(e) => e.preventDefault()}
               className={cn(
                 'fixed inset-y-0 left-0 z-50 w-[82vw] max-w-[272px] animate-slide-in-left bg-surface shadow-pop focus:outline-none',
                 !focusMode && 'lg:hidden',
@@ -736,7 +853,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Kbd className="shrink-0">Ctrl K</Kbd>
             </button>
 
-            <div className="flex shrink-0 items-center justify-end gap-2">
+            <div className="flex min-w-fit flex-1 shrink-0 items-center justify-end gap-2">
               <IconButton label="Search" className="lg:hidden" onClick={() => setSearchOpen(true)}>
                 <Search className="h-[18px] w-[18px]" />
               </IconButton>
@@ -784,17 +901,35 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Avatar name={user?.name ?? 'Account'} size="md" />
                   </button>
                 </MenuTrigger>
-                <MenuContent align="end" className="min-w-[240px]">
-                  <div className="px-2.5 pb-2 pt-1.5">
-                    <p className="truncate text-sm font-semibold">{user?.name ?? 'Account'}</p>
-                    <p className="truncate text-xs text-muted">{user?.email}</p>
+                <MenuContent align="end" className="min-w-[260px]">
+                  <div className="flex items-center gap-3 px-2.5 py-2">
+                    <Avatar name={user?.name ?? 'Account'} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold leading-tight">
+                        {user?.name ?? 'Account'}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-muted">{user?.email}</p>
+                    </div>
                   </div>
                   <MenuSeparator />
                   <MenuLabel>Appearance</MenuLabel>
-                  <div className="px-2.5 pb-2">
-                    <ThemeToggle className="w-full justify-between" />
+                  <div className="px-2 pb-2 pt-0.5">
+                    <ThemeToggle showLabels className="w-full" />
                   </div>
                   <MenuSeparator />
+                  <MenuItem
+                    icon={<Settings className="h-4 w-4" />}
+                    onSelect={() => router.push('/settings')}
+                  >
+                    Settings
+                  </MenuItem>
+                  <MenuItem
+                    icon={<Keyboard className="h-4 w-4" />}
+                    shortcut="Ctrl /"
+                    onSelect={() => setShortcutsOpen(true)}
+                  >
+                    Shortcuts
+                  </MenuItem>
                   <MenuItem
                     tone="danger"
                     icon={<LogOut className="h-4 w-4" />}
@@ -813,13 +948,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
 
+        <KeyboardShortcutsModal open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+
         <WorkspaceMembersModal
           workspace={activeWorkspace}
           open={membersOpen}
           onOpenChange={setMembersOpen}
         />
-
-        <TrashModal open={trashOpen} onOpenChange={setTrashOpen} />
 
         <Modal
           open={newDocType !== null}

@@ -19,18 +19,19 @@ import { cn, initials } from '@/lib/cn';
 /* Buttons                                                                                       */
 /* -------------------------------------------------------------------------------------------- */
 
-type ButtonVariant = 'primary' | 'secondary' | 'soft' | 'ghost' | 'danger';
+type ButtonVariant = 'primary' | 'secondary' | 'soft' | 'ghost' | 'danger' | 'danger-ghost';
 type ButtonSize = 'sm' | 'md' | 'lg';
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'bg-brand text-brand-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(var(--shadow)/0.18)] hover:brightness-110 active:brightness-95',
+    'bg-brand text-brand-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(var(--shadow)/0.18)] hover:brightness-105 active:brightness-95',
   secondary:
-    'border border-line-strong bg-surface text-fg shadow-card hover:bg-subtle active:bg-hover',
+    'border border-line bg-surface text-fg shadow-card hover:border-line-strong hover:bg-subtle active:bg-hover',
   soft: 'bg-brand-soft text-brand-ink hover:brightness-95 active:brightness-90',
   ghost: 'text-muted hover:bg-subtle hover:text-fg active:bg-hover',
   danger:
-    'bg-danger text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(var(--shadow)/0.18)] hover:brightness-110',
+    'bg-danger-solid text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_2px_rgb(var(--shadow)/0.18)] hover:brightness-105 active:brightness-95',
+  'danger-ghost': 'text-danger hover:bg-danger-soft active:brightness-95',
 };
 const SIZES: Record<ButtonSize, string> = {
   sm: 'h-8 gap-1.5 rounded-[10px] px-3 text-[13px]',

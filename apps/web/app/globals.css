@@ -7,56 +7,58 @@
  * Light is the primary theme: white surfaces, cool-gray structure, one violet accent.
  */
 :root {
-  --bg: 247 247 250;
+  --bg: 248 249 252;
   --surface: 255 255 255;
-  --subtle: 244 244 248;
-  --hover: 238 238 245;
-  --line: 232 232 240;
-  --line-strong: 212 212 226;
-  --fg: 24 24 38;
-  --muted: 105 106 128;
-  --faint: 150 151 170;
+  --subtle: 242 244 248;
+  --hover: 235 237 244;
+  --line: 229 232 240;
+  --line-strong: 207 211 224;
+  --fg: 20 22 33;
+  --muted: 94 99 118;
+  --faint: 138 143 162;
   --canvas: 255 255 255;
-  --dot: 208 208 222;
-  --shadow: 22 22 50;
-  --brand: 112 89 240;
+  --dot: 206 210 224;
+  --shadow: 18 22 44;
+  --brand: 108 82 238;
   --brand-fg: 255 255 255;
-  --brand-soft: 242 240 255;
-  --brand-ink: 88 66 214;
-  --brand-line: 218 212 252;
+  --brand-soft: 241 238 255;
+  --brand-ink: 84 60 208;
+  --brand-line: 214 206 252;
   --danger: 220 38 38;
-  --danger-soft: 254 238 238;
-  --success: 22 140 70;
-  --success-soft: 232 247 238;
-  --warn: 190 106 6;
-  --warn-soft: 254 244 225;
+  --danger-solid: 220 38 38;
+  --danger-soft: 254 240 240;
+  --success: 20 138 68;
+  --success-soft: 231 247 237;
+  --warn: 185 102 6;
+  --warn-soft: 254 244 224;
   color-scheme: light;
 }
 
 .dark {
-  --bg: 14 14 19;
-  --surface: 23 23 31;
-  --subtle: 31 31 41;
-  --hover: 40 40 52;
-  --line: 44 44 58;
-  --line-strong: 64 64 82;
-  --fg: 240 240 248;
-  --muted: 152 154 174;
-  --faint: 108 109 128;
-  --canvas: 18 18 18;
-  --dot: 52 52 68;
-  --shadow: 0 0 0;
-  --brand: 156 139 255;
-  --brand-fg: 18 14 44;
-  --brand-soft: 38 34 72;
-  --brand-ink: 196 185 255;
-  --brand-line: 72 64 132;
+  --bg: 15 16 21;
+  --surface: 22 24 31;
+  --subtle: 30 33 43;
+  --hover: 38 41 54;
+  --line: 40 44 58;
+  --line-strong: 58 63 82;
+  --fg: 241 243 249;
+  --muted: 161 166 186;
+  --faint: 122 128 148;
+  --canvas: 18 19 24;
+  --dot: 48 52 68;
+  --shadow: 4 5 10;
+  --brand: 147 130 255;
+  --brand-fg: 17 13 42;
+  --brand-soft: 37 33 69;
+  --brand-ink: 198 189 255;
+  --brand-line: 70 62 128;
   --danger: 248 113 113;
-  --danger-soft: 62 26 30;
+  --danger-solid: 220 38 38;
+  --danger-soft: 60 25 29;
   --success: 74 222 128;
-  --success-soft: 22 54 36;
+  --success-soft: 20 52 35;
   --warn: 251 191 36;
-  --warn-soft: 58 44 16;
+  --warn-soft: 56 42 16;
   color-scheme: dark;
 }
 
@@ -105,6 +107,22 @@
   .range:disabled {
     @apply cursor-not-allowed opacity-50;
   }
+}
+
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-toast-progress {
+  transform-origin: left center;
+  animation-name: toast-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -190,8 +208,76 @@
 .collab-editor .tiptap pre code {
   @apply bg-transparent p-0 text-fg;
 }
+.collab-editor .tiptap .collab-code-block pre.collab-code-pre {
+  background: #1e1e2e;
+  border: 0;
+  border-radius: 0;
+  color: #d4d4d4;
+  tab-size: 2;
+  -moz-tab-size: 2;
+  white-space: pre;
+  word-spacing: normal;
+  word-break: normal;
+  overflow-x: auto;
+  font-feature-settings: 'liga' 0, 'calt' 0;
+  scrollbar-color: #45475a transparent;
+}
+.collab-editor .tiptap .collab-code-block pre.collab-code-pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+}
+/* VS Code Dark+ inspired syntax highlighting */
+.collab-code-pre .tok-comment {
+  color: #6a9955;
+  font-style: italic;
+}
+.collab-code-pre .tok-string {
+  color: #ce9178;
+}
+.collab-code-pre .tok-keyword {
+  color: #569cd6;
+}
+.collab-code-pre .tok-control {
+  color: #c586c0;
+}
+.collab-code-pre .tok-type {
+  color: #4ec9b0;
+}
+.collab-code-pre .tok-function {
+  color: #dcdcaa;
+}
+.collab-code-pre .tok-number {
+  color: #b5cea8;
+}
+.collab-code-pre .tok-constant {
+  color: #569cd6;
+}
+.collab-code-pre .tok-preprocessor {
+  color: #c586c0;
+}
+.collab-code-pre .tok-tag {
+  color: #569cd6;
+}
+.collab-code-pre .tok-attr {
+  color: #9cdcfe;
+}
+.collab-code-pre .tok-variable {
+  color: #9cdcfe;
+}
+.collab-code-pre .tok-operator {
+  color: #d4d4d4;
+}
 .collab-editor .tiptap a {
   @apply font-medium text-brand-ink underline decoration-brand/40 underline-offset-[3px] transition-colors hover:decoration-brand;
+}
+.collab-editor .tiptap mark[data-highlight-color] {
+  color: inherit;
+  border-radius: 0.25rem;
+  padding: 0.05rem 0.2rem;
 }
 .collab-editor .tiptap hr {
   @apply my-8 border-line;
