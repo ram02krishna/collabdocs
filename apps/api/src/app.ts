@@ -8,6 +8,11 @@ import type { Database } from '@collabdocs/db';
 import { AppError, MemoryPubSub, type Logger, type PubSub } from '@collabdocs/shared';
 import type { ApiConfig } from './config.js';
 import { createApiMetrics, type ApiMetrics } from './metrics.js';
+import { ResendEmailService, type EmailService } from './lib/email.js';
+import {
+  verifyGoogleCredential as defaultVerifyGoogleCredential,
+  type VerifyGoogleCredentialFn,
+} from './lib/google.js';
 import { FixedWindowRateLimiter, type RateLimiter } from './lib/rateLimit.js';
 import { S3ObjectStorage, type ObjectStorage } from './lib/s3.js';
 import { createRequireAuth } from './middleware/auth.js';
@@ -30,6 +35,8 @@ export interface CreateAppDeps {
   storage?: ObjectStorage;
   ipRateLimiter?: RateLimiter;
   emailRateLimiter?: RateLimiter;
+  emailService?: EmailService;
+  verifyGoogleCredential?: VerifyGoogleCredentialFn;
   metrics?: ApiMetrics;
 }
 
@@ -39,6 +46,8 @@ export function createApp(deps: CreateAppDeps): Application {
   const storage = deps.storage ?? new S3ObjectStorage(config);
   const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
   const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
+  const emailService = deps.emailService ?? new ResendEmailService(config, logger);
+  const verifyGoogleCredential = deps.verifyGoogleCredential ?? defaultVerifyGoogleCredential;
   const metrics = deps.metrics ?? createApiMetrics();
 
   const app = express();
@@ -145,6 +154,9 @@ export function createApp(deps: CreateAppDeps): Application {
       requireAuth,
       ipRateLimiter,
       emailRateLimiter,
+      emailService,
+      verifyGoogleCredential,
+      logger,
     }),
   );
   app.use('/api/workspaces', createWorkspacesRouter(db, requireAuth, pubsub));

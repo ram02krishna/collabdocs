@@ -6,8 +6,28 @@ export const userSchema = z.object({
   id: z.string().uuid(),
   email: z.string().email(),
   name: z.string(),
+  hasPassword: z.boolean().optional(),
+  emailVerified: z.boolean().optional(),
+  googleLinked: z.boolean().optional(),
+  googleEmail: z.string().nullable().optional(),
+  avatarUrl: z.string().nullable().optional(),
 });
 export type ApiUser = z.infer<typeof userSchema>;
+
+export const authConfigSchema = z.object({
+  googleEnabled: z.boolean(),
+  googleClientId: z.string().nullable(),
+});
+export type AuthConfig = z.infer<typeof authConfigSchema>;
+
+export const otpInitResponseSchema = z.object({
+  ok: z.boolean(),
+  email: z.string().email().optional(),
+  requiresOtp: z.boolean().optional(),
+  expiresInSeconds: z.number(),
+  cooldownSeconds: z.number(),
+});
+export type OtpInitResponse = z.infer<typeof otpInitResponseSchema>;
 
 export const workspaceSchema = z.object({
   id: z.string().uuid(),
@@ -194,6 +214,9 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
   const isAuthEndpoint =
     path.startsWith('/api/auth/login') ||
     path.startsWith('/api/auth/register') ||
+    path.startsWith('/api/auth/forgot-password') ||
+    path.startsWith('/api/auth/google') && path === '/api/auth/google' ||
+    path.startsWith('/api/auth/config') ||
     path.startsWith('/api/auth/refresh');
 
   if (res.status === 401 && !options.skipAuthRefresh && !isAuthEndpoint) {
@@ -242,6 +265,18 @@ const documentUpdateResponseSchema = z.object({ document: documentSchema });
 
 export const api = {
   me: () => apiRequest('/api/auth/me', { schema: userResponseSchema }),
+  updateProfile: (input: { name: string }) =>
+    apiRequest('/api/auth/me', {
+      method: 'PATCH',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  revokeOtherSessions: () =>
+    apiRequest('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+      schema: z.object({ ok: z.boolean(), revokedCount: z.number() }),
+    }),
+  authConfig: () => apiRequest('/api/auth/config', { schema: authConfigSchema }),
   login: (input: { email: string; password: string }) =>
     apiRequest('/api/auth/login', {
       method: 'POST',
@@ -250,6 +285,59 @@ export const api = {
     }),
   register: (input: { email: string; name: string; password: string }) =>
     apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: input,
+      schema: otpInitResponseSchema,
+    }),
+  resendRegisterOtp: (input: { email: string }) =>
+    apiRequest('/api/auth/register/resend', {
+      method: 'POST',
+      body: input,
+      schema: otpInitResponseSchema,
+    }),
+  verifyRegisterOtp: (input: { email: string; code: string }) =>
+    apiRequest('/api/auth/register/verify', {
+      method: 'POST',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  googleAuth: (input: { credential: string }) =>
+    apiRequest('/api/auth/google', {
+      method: 'POST',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  linkGoogle: (input: { credential: string }) =>
+    apiRequest('/api/auth/google/link', {
+      method: 'POST',
+      body: input,
+      schema: userResponseSchema,
+    }),
+  unlinkGoogle: () =>
+    apiRequest('/api/auth/google/unlink', {
+      method: 'POST',
+      schema: userResponseSchema,
+    }),
+  forgotPassword: (input: { email: string }) =>
+    apiRequest('/api/auth/forgot-password', {
+      method: 'POST',
+      body: input,
+      schema: otpInitResponseSchema,
+    }),
+  verifyResetOtp: (input: { email: string; code: string }) =>
+    apiRequest('/api/auth/forgot-password/verify', {
+      method: 'POST',
+      body: input,
+      schema: z.object({ ok: z.boolean(), verified: z.boolean() }),
+    }),
+  resetPassword: (input: { email: string; code: string; newPassword: string }) =>
+    apiRequest('/api/auth/forgot-password/reset', {
+      method: 'POST',
+      body: input,
+      schema: z.object({ ok: z.boolean() }),
+    }),
+  changePassword: (input: { currentPassword?: string; newPassword: string }) =>
+    apiRequest('/api/auth/change-password', {
       method: 'POST',
       body: input,
       schema: userResponseSchema,
@@ -264,6 +352,12 @@ export const api = {
   createWorkspace: (input: { name: string }) =>
     apiRequest('/api/workspaces', {
       method: 'POST',
+      body: input,
+      schema: workspaceResponseSchema,
+    }),
+  renameWorkspace: (id: string, input: { name: string }) =>
+    apiRequest(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
       body: input,
       schema: workspaceResponseSchema,
     }),

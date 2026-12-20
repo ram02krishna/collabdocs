@@ -5,7 +5,23 @@ import { AuthForm } from './AuthForm';
 import { ThemeProvider } from './ThemeProvider';
 
 const loginMock = vi.fn(async () => ({ id: 'u1', name: 'Ada', email: 'ada@example.com' }));
-const registerMock = vi.fn(async () => ({ id: 'u1', name: 'Ada', email: 'ada@example.com' }));
+const registerMock = vi.fn(async () => ({
+  ok: true,
+  email: 'ada@example.com',
+  requiresOtp: true,
+  expiresInSeconds: 600,
+  cooldownSeconds: 60,
+}));
+const verifyRegisterOtpMock = vi.fn(async () => ({
+  id: 'u1',
+  name: 'Ada',
+  email: 'ada@example.com',
+}));
+const loginWithGoogleMock = vi.fn(async () => ({
+  id: 'u1',
+  name: 'Ada',
+  email: 'ada@example.com',
+}));
 const replaceMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
@@ -19,6 +35,9 @@ vi.mock('./AuthProvider', () => ({
     isLoading: false,
     login: loginMock,
     register: registerMock,
+    verifyRegisterOtp: verifyRegisterOtpMock,
+    loginWithGoogle: loginWithGoogleMock,
+    setUser: vi.fn(),
     logout: vi.fn(),
     refetchUser: vi.fn(),
   }),
@@ -82,12 +101,12 @@ describe('AuthForm', () => {
     expect(confirmInput.type).toBe('text');
 
     fireEvent.change(confirmInput, { target: { value: 'Different123!' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByRole('alert').textContent).toBe('Passwords do not match.');
     expect(registerMock).not.toHaveBeenCalled();
 
     fireEvent.change(confirmInput, { target: { value: 'Password123!' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(registerMock).toHaveBeenCalledWith({
       name: 'Ada Lovelace',
       email: 'ada@example.com',

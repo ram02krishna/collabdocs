@@ -3,21 +3,24 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
-import { api, ApiClientError, type ApiUser } from '@/lib/api';
+import { api, ApiClientError, type ApiUser, type OtpInitResponse } from '@/lib/api';
 import { loginUrl } from '@/lib/nav';
 
 interface AuthContextValue {
   user: ApiUser | null;
   isLoading: boolean;
   login: (input: { email: string; password: string }) => Promise<ApiUser>;
-  register: (input: { email: string; name: string; password: string }) => Promise<ApiUser>;
+  register: (input: { email: string; name: string; password: string }) => Promise<OtpInitResponse>;
+  verifyRegisterOtp: (input: { email: string; code: string }) => Promise<ApiUser>;
+  loginWithGoogle: (credential: string) => Promise<ApiUser>;
+  setUser: (user: ApiUser) => void;
   logout: () => Promise<void>;
   refetchUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const PUBLIC_ROUTES = ['/login', '/register'];
+const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password'];
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -54,9 +57,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(
     async (input: { email: string; name: string; password: string }) => {
-      const res = await api.register(input);
+      return api.register(input);
+    },
+    [],
+  );
+
+  const verifyRegisterOtp = useCallback(
+    async (input: { email: string; code: string }) => {
+      const res = await api.verifyRegisterOtp(input);
       queryClient.setQueryData(['auth', 'me'], res.user);
       return res.user;
+    },
+    [queryClient],
+  );
+
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      const res = await api.googleAuth({ credential });
+      queryClient.setQueryData(['auth', 'me'], res.user);
+      return res.user;
+    },
+    [queryClient],
+  );
+
+  const setUser = useCallback(
+    (nextUser: ApiUser) => {
+      queryClient.setQueryData(['auth', 'me'], nextUser);
     },
     [queryClient],
   );
@@ -83,6 +109,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading: isPublic ? false : isLoading,
         login,
         register,
+        verifyRegisterOtp,
+        loginWithGoogle,
+        setUser,
         logout,
         refetchUser,
       }}

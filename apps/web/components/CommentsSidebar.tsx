@@ -35,6 +35,7 @@ export function CommentsSidebar({
   const { notify } = useToast();
   const queryClient = useQueryClient();
   const [body, setBody] = useState('');
+  const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState('');
 
@@ -109,13 +110,29 @@ export function CommentsSidebar({
     }));
   }, [commentsData]);
 
+  const counts = useMemo(() => {
+    let openCount = 0;
+    let resolvedCount = 0;
+    for (const t of threads) {
+      if (t.root.resolvedAt) resolvedCount += 1;
+      else openCount += 1;
+    }
+    return { open: openCount, resolved: resolvedCount, all: threads.length };
+  }, [threads]);
+
+  const visibleThreads = useMemo(() => {
+    if (filter === 'open') return threads.filter((t) => !t.root.resolvedAt);
+    if (filter === 'resolved') return threads.filter((t) => Boolean(t.root.resolvedAt));
+    return threads;
+  }, [threads, filter]);
+
   if (!open) return null;
 
   return (
     <aside
       aria-label="Comments"
       data-testid="comments-sidebar"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-sm animate-slide-in-right flex-col bg-surface shadow-pop"
+      className="fixed bottom-0 right-0 top-14 z-30 flex w-full max-w-xs animate-slide-in-right flex-col border-l border-line bg-surface shadow-pop"
     >
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
         <div className="flex items-center gap-2 font-semibold">
@@ -167,14 +184,50 @@ export function CommentsSidebar({
         </form>
       )}
 
+      {threads.length > 0 ? (
+        <div
+          role="tablist"
+          aria-label="Filter comments"
+          className="flex items-center gap-1 border-b border-line px-3 py-2"
+        >
+          {(
+            [
+              ['open', 'Open', counts.open],
+              ['resolved', 'Resolved', counts.resolved],
+              ['all', 'All', counts.all],
+            ] as const
+          ).map(([key, label, count]) => {
+            const active = filter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setFilter(key)}
+                className={cn(
+                  'inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition',
+                  active
+                    ? 'bg-brand-soft text-brand-ink'
+                    : 'text-muted hover:bg-subtle hover:text-fg',
+                )}
+              >
+                <span>{label}</span>
+                <span className="text-[10px] opacity-75">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {isLoading ? (
           <div className="space-y-3">
             <div className="h-24 animate-pulse rounded-xl bg-subtle" />
             <div className="h-24 animate-pulse rounded-xl bg-subtle" />
           </div>
-        ) : threads.length > 0 ? (
-          threads.map(({ root, replies }) => {
+        ) : visibleThreads.length > 0 ? (
+          visibleThreads.map(({ root, replies }) => {
             const liveRange =
               editor && root.anchor ? resolveCommentAnchorRange(editor, root.anchor) : null;
             const anchorText = liveRange?.text ?? root.anchor?.quote ?? null;
@@ -297,8 +350,20 @@ export function CommentsSidebar({
             <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-soft text-brand-ink">
               <MessageSquare className="h-5 w-5" />
             </div>
-            <p className="text-sm font-medium">No comments yet</p>
-            <p className="mt-1 text-xs text-muted">Select some text and start a conversation.</p>
+            <p className="text-sm font-medium">
+              {threads.length === 0
+                ? 'No comments yet'
+                : filter === 'resolved'
+                  ? 'No resolved comments'
+                  : 'All caught up!'}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              {threads.length === 0
+                ? 'Select some text and start a conversation.'
+                : filter === 'resolved'
+                  ? 'Resolved threads will appear here.'
+                  : 'No open comments right now.'}
+            </p>
           </div>
         )}
       </div>

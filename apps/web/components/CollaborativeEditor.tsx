@@ -10,7 +10,7 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableRow } from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
-import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import {
   Cloud,
@@ -20,6 +20,7 @@ import {
   Eye,
   FileText,
   History,
+  ListTree,
   Loader2,
   MessageSquare,
   Printer,
@@ -33,6 +34,11 @@ import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
 import { CollabImage } from '@/lib/collab/extensions/collabImage';
 import { CommentHighlightExtension } from '@/lib/collab/extensions/commentHighlight';
+import {
+  HighlightColorMark,
+  TextColorMark,
+  UnderlineMark,
+} from '@/lib/collab/extensions/notionMarks';
 import { resolveCollaboratorCursorPos, scrollEditorToPos } from '@/lib/collab/follow';
 import {
   proseMirrorJsonToMarkdown,
@@ -47,6 +53,7 @@ import { cn } from '@/lib/cn';
 import { CommentsSidebar } from './CommentsSidebar';
 import { EditorToolbar } from './EditorToolbar';
 import { HistoryDrawer } from './HistoryDrawer';
+import { OutlineSidebar } from './OutlineSidebar';
 import { ShareDialog } from './ShareDialog';
 import { SlashMenu } from './SlashMenu';
 import { useToast } from './ToastProvider';
@@ -137,6 +144,7 @@ function EditorSession({
   followingClientIdRef.current = followingClientId;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [commentRefreshSignal, setCommentRefreshSignal] = useState(0);
   const commentsRef = useRef<ApiComment[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
@@ -273,6 +281,53 @@ function EditorSession({
             })
             .run();
           break;
+        case 'calloutWarn':
+          activeEditor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { tone: 'warn' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run();
+          break;
+        case 'calloutSuccess':
+          activeEditor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { tone: 'success' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run();
+          break;
+        case 'calloutDanger':
+          activeEditor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { tone: 'danger' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run();
+          break;
+        case 'clearFormatting':
+          activeEditor.chain().focus().unsetAllMarks().clearNodes().run();
+          break;
+        case 'deleteBlock': {
+          const { $from } = activeEditor.state.selection;
+          if ($from.depth >= 1) {
+            activeEditor
+              .chain()
+              .focus()
+              .deleteRange({ from: $from.before(1), to: $from.after(1) })
+              .run();
+          }
+          break;
+        }
         case 'divider':
           activeEditor.chain().focus().setHorizontalRule().run();
           break;
@@ -393,6 +448,9 @@ function EditorSession({
         }),
         CodeBlockWithLang,
         Callout,
+        UnderlineMark,
+        TextColorMark,
+        HighlightColorMark,
         CollabImage.configure({ docId }),
         CommentHighlightExtension.configure({
           getComments: () => commentsRef.current,
@@ -578,8 +636,9 @@ function EditorSession({
           <div className="flex items-center gap-1.5 text-xs">
             <span
               data-testid="sync-status"
+              title={localSaved ? `${statusMeta.label} · Saved locally` : statusMeta.label}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-semibold',
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-semibold transition-colors duration-200',
                 statusMeta.tone,
               )}
             >
@@ -589,14 +648,6 @@ function EditorSession({
               />
               <span className="max-2xl:sr-only">{statusMeta.label}</span>
             </span>
-            {localSaved && (
-              <span
-                data-testid="saved-locally"
-                className="hidden whitespace-nowrap text-muted 2xl:inline"
-              >
-                Saved locally
-              </span>
-            )}
             {followingClientId !== null && (
               <button
                 type="button"
@@ -682,10 +733,22 @@ function EditorSession({
               </MenuContent>
             </Menu>
             <IconButton
+              label="Outline"
+              active={outlineOpen}
+              onClick={() => {
+                setCommentsOpen(false);
+                setHistoryOpen(false);
+                setOutlineOpen((prev) => !prev);
+              }}
+            >
+              <ListTree className="h-4 w-4" />
+            </IconButton>
+            <IconButton
               label="Comments"
               active={commentsOpen}
               onClick={() => {
                 setHistoryOpen(false);
+                setOutlineOpen(false);
                 setCommentsOpen((prev) => !prev);
               }}
             >
@@ -693,9 +756,11 @@ function EditorSession({
             </IconButton>
             <IconButton
               label="History"
+              active={historyOpen}
               onClick={() => {
                 setCommentsOpen(false);
-                setHistoryOpen(true);
+                setOutlineOpen(false);
+                setHistoryOpen((prev) => !prev);
               }}
             >
               <History className="h-4 w-4" />
@@ -725,50 +790,58 @@ function EditorSession({
         </div>
       )}
 
-      <EditorToolbar
-        editor={editor}
-        readOnly={!canEdit}
-        onUploadImageClick={() => fileInputRef.current?.click()}
-      />
+      <div
+        className={cn(
+          'flex min-h-full flex-1 flex-col transition-[padding] duration-200',
+          (commentsOpen || historyOpen || outlineOpen) && 'lg:pr-[320px]',
+        )}
+      >
+        <EditorToolbar
+          editor={editor}
+          readOnly={!canEdit}
+          onUploadImageClick={() => fileInputRef.current?.click()}
+        />
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void handleImageFile(file);
-          e.target.value = '';
-        }}
-      />
-      {uploadProgress !== null && (
-        <div
-          className="mx-auto mt-3 w-full max-w-sm rounded-2xl bg-surface px-4 py-2.5 text-xs font-medium text-muted shadow-float"
-          role="status"
-        >
-          <div className="mb-1.5">Uploading image… {uploadProgress}%</div>
-          <div className="h-1 overflow-hidden rounded-full bg-line">
-            <div
-              className="h-full rounded-full bg-brand transition-all"
-              style={{ width: `${uploadProgress}%` }}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleImageFile(file);
+            e.target.value = '';
+          }}
+        />
+        {uploadProgress !== null && (
+          <div
+            className="mx-auto mt-3 w-full max-w-sm rounded-2xl bg-surface px-4 py-2.5 text-xs font-medium text-muted shadow-float"
+            role="status"
+          >
+            <div className="mb-1.5">Uploading image… {uploadProgress}%</div>
+            <div className="h-1 overflow-hidden rounded-full bg-line">
+              <div
+                className="h-full rounded-full bg-brand transition-all"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 px-3 pb-16 pt-4 sm:px-6">
+          <div
+            className="mx-auto min-h-[70vh] w-full max-w-[820px] animate-fade-in rounded-3xl bg-surface px-6 py-10 shadow-card ring-1 ring-line sm:px-14 sm:py-14"
+            onMouseDown={() => {
+              if (followingClientId !== null) setFollowingClientId(null);
+            }}
+          >
+            <EditableTitle docId={docId} title={title} editable={canEdit} />
+            <EditorContent
+              editor={editor}
+              className="collab-editor min-h-[360px] focus:outline-none"
             />
           </div>
-        </div>
-      )}
-
-      <div className="flex-1 px-3 pb-20 pt-4 sm:px-6">
-        <div
-          className="mx-auto min-h-[70vh] w-full max-w-[820px] animate-fade-in rounded-3xl bg-surface px-6 py-10 shadow-card ring-1 ring-line sm:px-14 sm:py-14"
-          onMouseDown={() => {
-            if (followingClientId !== null) setFollowingClientId(null);
-          }}
-        >
-          <EditableTitle docId={docId} title={title} editable={canEdit} />
-          <EditorContent
-            editor={editor}
-            className="collab-editor min-h-[360px] focus:outline-none"
-          />
+          <DocumentStats editor={editor} />
         </div>
       </div>
 
@@ -783,6 +856,7 @@ function EditorSession({
         />
       )}
 
+      <OutlineSidebar editor={editor} open={outlineOpen} onOpenChange={setOutlineOpen} />
       <CommentsSidebar
         docId={docId}
         editor={editor}
@@ -799,6 +873,33 @@ function EditorSession({
         onOpenChange={setHistoryOpen}
       />
       <ShareDialog docId={docId} open={shareOpen} onOpenChange={setShareOpen} />
+    </div>
+  );
+}
+
+/** Subtle Notion-style word, character, and reading-time footer. */
+function DocumentStats({ editor }: { editor: Editor | null }) {
+  const stats = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      if (!e) return { words: 0, chars: 0 };
+      const text = e.getText();
+      const trimmed = text.trim();
+      return {
+        words: trimmed ? trimmed.split(/\s+/).length : 0,
+        chars: text.length,
+      };
+    },
+  });
+
+  if (!editor || !stats) return null;
+  const minutes = Math.max(1, Math.ceil(stats.words / 200));
+
+  return (
+    <div className="mx-auto mt-3 flex w-full max-w-[820px] items-center justify-end gap-3 px-2 text-xs text-faint">
+      <span>{stats.words} words</span>
+      <span>{stats.chars} chars</span>
+      {stats.words > 0 ? <span>~{minutes} min read</span> : null}
     </div>
   );
 }

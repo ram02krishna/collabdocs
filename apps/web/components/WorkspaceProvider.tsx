@@ -32,6 +32,7 @@ interface WorkspaceContextValue {
   sharedDocuments: ApiDocument[];
   trashedDocuments: ApiDocument[];
   createWorkspace: (name: string) => Promise<ApiWorkspace>;
+  renameWorkspace: (id: string, name: string) => Promise<void>;
   deleteWorkspace: (workspace: ApiWorkspace) => Promise<void>;
   createDocument: (input: {
     title: string;
@@ -123,6 +124,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
     },
     [notify, queryClient, selectWorkspace],
+  );
+
+  const renameWorkspace = useCallback(
+    async (id: string, name: string) => {
+      try {
+        const res = await api.renameWorkspace(id, { name });
+        await queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+        notify(`Renamed workspace to "${res.workspace.name}"`, 'success');
+      } catch (err) {
+        notify(errorMessage(err, 'Failed to rename workspace'), 'error');
+        throw err;
+      }
+    },
+    [notify, queryClient],
   );
 
   const deleteWorkspace = useCallback(
@@ -266,6 +281,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sharedDocuments,
       trashedDocuments,
       createWorkspace,
+      renameWorkspace,
       deleteWorkspace,
       createDocument,
       renameDocument,
@@ -283,6 +299,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sharedDocuments,
       trashedDocuments,
       createWorkspace,
+      renameWorkspace,
       deleteWorkspace,
       createDocument,
       renameDocument,

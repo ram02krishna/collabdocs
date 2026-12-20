@@ -11,6 +11,10 @@ export const apiConfigSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_REFRESH_SECRET: z.string().min(16),
   WS_TICKET_SECRET: z.string().min(16),
+  OTP_SECRET: z.string().min(16).optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('CollabDocs <onboarding@resend.dev>'),
   REDIS_URL: z.string().optional(),
   GATEWAY_INTERNAL_URL: z.string().url().optional(),
   /** Apply pending SQL migrations on startup (safe with multiple replicas). */

@@ -16,6 +16,7 @@ export interface ToastItem {
   id: string;
   title: string;
   variant: 'info' | 'success' | 'error';
+  durationMs: number;
   action?: { label: string; onClick: () => void };
 }
 
@@ -36,6 +37,11 @@ const TONES = {
   success: 'bg-success-soft text-success',
   error: 'bg-danger-soft text-danger',
 } as const;
+const BAR_TONES = {
+  info: 'bg-brand/60',
+  success: 'bg-success/60',
+  error: 'bg-danger/60',
+} as const;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -51,10 +57,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const notify = useCallback<ToastContextValue['notify']>(
     (title, variant = 'info', options) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, variant, action: options?.action }]);
+      const durationMs = options?.durationMs ?? (options?.action ? 7000 : 3500);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { id, title, variant, durationMs, action: options?.action },
+      ]);
       timers.current.set(
         id,
-        setTimeout(() => dismiss(id), options?.durationMs ?? (options?.action ? 7000 : 3500)),
+        setTimeout(() => dismiss(id), durationMs),
       );
     },
     [dismiss],
@@ -75,7 +85,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={toast.id}
               role="status"
-              className="pointer-events-auto flex w-full max-w-sm animate-slide-up items-center gap-3 rounded-2xl bg-surface py-2.5 pl-2.5 pr-3 text-sm font-medium shadow-pop"
+              className="pointer-events-auto relative flex w-full max-w-sm animate-slide-up items-center gap-3 overflow-hidden rounded-2xl bg-surface py-2.5 pl-2.5 pr-3 text-sm font-medium shadow-pop"
             >
               <span
                 className={cn(
@@ -106,6 +116,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+              <span
+                aria-hidden
+                className={cn(
+                  'animate-toast-progress absolute inset-x-0 bottom-0 h-[2px]',
+                  BAR_TONES[toast.variant],
+                )}
+                style={{ animationDuration: `${toast.durationMs}ms` }}
+              />
             </div>
           );
         })}
