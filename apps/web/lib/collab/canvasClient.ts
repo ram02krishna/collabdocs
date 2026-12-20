@@ -1,14 +1,21 @@
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
-import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import {
   CanvasDoc,
   type CanvasOp,
   type CanvasRegisterMap,
   type CanvasShape,
-  type CanvasShapeKind,
+  type CanvasShapeInit,
+  type CanvasShapePatch,
   generateKeyBetween,
+  generateNKeysBetween,
 } from '@collabdocs/crdt';
 import {
   WS_CLOSE_CODE,
@@ -16,7 +23,7 @@ import {
   wsControlEventSchema,
   type WsControlEvent,
 } from '@collabdocs/shared';
-import { api } from '../api';
+import { api, ApiClientError } from '../api';
 import { colorForUserId, computeReconnectDelayMs, type CollabStatus } from './provider';
 
 export interface CanvasPresenceUser {
@@ -24,8 +31,25 @@ export interface CanvasPresenceUser {
   id: string;
   name: string;
   color: string;
+  /** Pointer position in canvas (world) coordinates. */
   cursor?: { x: number; y: number } | null;
+  /** Ids of the shapes this collaborator currently has selected. */
+  selection?: string[];
 }
+
+/** A shape to create. The client assigns the id (unless given) and a z-index above everything. */
+export type ShapeSpec = Omit<CanvasShapeInit, 'id' | 'zIndex'> & { id?: string };
+
+/** Smaller than the gateway's 2000-op frame limit, so big templates never get dropped. */
+const OPS_PER_FRAME = 1200;
+
+export function newShapeId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `shape-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export type ReorderMode = 'front' | 'back' | 'forward' | 'backward';
 
 type CanvasEvents = {
   shapes: (shapes: CanvasShape[]) => void;
@@ -47,12 +71,19 @@ export class CanvasCollabClient {
   private destroyed = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectRunId = 0;
 
   constructor(
     public readonly docId: string,
     public readonly user: { id: string; name: string },
   ) {
-    this.canvasDoc = new CanvasDoc(user.id);
+    // Unique per session: the same user in two tabs/devices must not share a Lamport clientId,
+    // otherwise concurrent edits tie on (counter, clientId) and the tabs diverge permanently.
+    const sessionSuffix =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID().slice(0, 8)
+        : Math.random().toString(36).slice(2, 10);
+    this.canvasDoc = new CanvasDoc(`${user.id}:${sessionSuffix}`);
     this.awareness = new Awareness(this.ydocForAwareness);
     this.awareness.setLocalStateField('user', {
       id: user.id,
@@ -112,7 +143,18 @@ export class CanvasCollabClient {
     this.emit('status', next);
   }
 
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Coalesces cache writes: dragging emits ops every frame and serialising the whole doc is costly. */
   private persistLocalCache(): void {
+    if (typeof window === 'undefined' || this.persistTimer !== null) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.writeLocalCache();
+    }, 400);
+  }
+
+  private writeLocalCache(): void {
     if (typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(
@@ -130,6 +172,7 @@ export class CanvasCollabClient {
       const typed = state as {
         user?: { id?: string; name?: string; color?: string };
         pointer?: { x: number; y: number } | null;
+        selection?: unknown;
       };
       if (!typed.user?.name) continue;
       users.push({
@@ -138,6 +181,9 @@ export class CanvasCollabClient {
         name: typed.user.name,
         color: typed.user.color ?? colorForUserId(typed.user.id ?? String(clientId)),
         cursor: typed.pointer ?? null,
+        selection: Array.isArray(typed.selection)
+          ? typed.selection.filter((id): id is string => typeof id === 'string').slice(0, 200)
+          : [],
       });
     }
     this.emit('awareness', users);
@@ -151,82 +197,137 @@ export class CanvasCollabClient {
     this.awareness.setLocalStateField('pointer', point);
   }
 
+  setSelection(ids: string[]): void {
+    this.awareness.setLocalStateField('selection', ids.slice(0, 200));
+  }
+
   private sendOps(ops: CanvasOp[]): void {
     if (ops.length === 0) return;
     this.persistLocalCache();
     this.emit('shapes', this.canvasDoc.getShapes());
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CANVAS);
-    encoding.writeVarString(encoder, JSON.stringify({ type: 'ops', ops }));
-    this.ws.send(encoding.toUint8Array(encoder));
+    for (let i = 0; i < ops.length; i += OPS_PER_FRAME) {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CANVAS);
+      encoding.writeVarString(
+        encoder,
+        JSON.stringify({ type: 'ops', ops: ops.slice(i, i + OPS_PER_FRAME) }),
+      );
+      this.ws.send(encoding.toUint8Array(encoder));
+    }
   }
 
-  addShape(kind: CanvasShapeKind): CanvasShape {
-    const shapes = this.canvasDoc.getShapes();
-    const lastZ = shapes.length > 0 ? shapes[shapes.length - 1]!.zIndex : null;
-    const zIndex = generateKeyBetween(lastZ, null);
-    const id =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `shape-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  get connected(): boolean {
+    return this.statusValue === 'synced';
+  }
 
-    const defaults: Record<
-      CanvasShapeKind,
-      { width: number; height: number; fill: string; text: string }
-    > = {
-      rect: { width: 180, height: 110, fill: '#dbeafe', text: 'Rectangle' },
-      ellipse: { width: 150, height: 110, fill: '#dcfce7', text: 'Ellipse' },
-      sticky: { width: 180, height: 140, fill: '#fef08a', text: 'Sticky note' },
-      text: { width: 200, height: 50, fill: 'transparent', text: 'Text block' },
-    };
-    const preset = defaults[kind];
-    const shape: Omit<CanvasShape, 'deleted'> = {
-      id,
-      kind,
-      x: 120 + (shapes.length % 5) * 40,
-      y: 100 + (shapes.length % 4) * 35,
-      width: preset.width,
-      height: preset.height,
-      fill: preset.fill,
-      text: preset.text,
-      zIndex,
-    };
-
-    const ops = this.canvasDoc.createShape(shape);
+  /** Creates shapes stacked above everything else, as one atomic batch. */
+  createShapes(specs: ShapeSpec[]): CanvasShape[] {
+    if (specs.length === 0) return [];
+    const existing = this.canvasDoc.getShapes();
+    const lastZ = existing.length > 0 ? existing[existing.length - 1]!.zIndex : null;
+    const keys = generateNKeysBetween(lastZ, null, specs.length);
+    const ops: CanvasOp[] = [];
+    const ids: string[] = [];
+    specs.forEach((spec, i) => {
+      const id = spec.id ?? newShapeId();
+      ids.push(id);
+      ops.push(...this.canvasDoc.createShape({ ...spec, id, zIndex: keys[i]! }));
+    });
     this.sendOps(ops);
-    return { ...shape, deleted: false };
+    const wanted = new Set(ids);
+    return this.canvasDoc.getShapes().filter((sh) => wanted.has(sh.id));
   }
 
-  updateShape(shapeId: string, patch: Partial<Omit<CanvasShape, 'id' | 'deleted'>>): void {
-    const ops = this.canvasDoc.updateShape(shapeId, patch);
+  updateShape(shapeId: string, patch: CanvasShapePatch): void {
+    this.sendOps(this.canvasDoc.updateShape(shapeId, patch));
+  }
+
+  /** Applies several patches in one frame (multi-select moves, align, style changes). */
+  updateShapes(items: Array<{ id: string; patch: CanvasShapePatch }>): void {
+    const ops: CanvasOp[] = [];
+    for (const { id, patch } of items) ops.push(...this.canvasDoc.updateShape(id, patch));
     this.sendOps(ops);
-  }
-
-  bringForward(shapeId: string): void {
-    const shapes = this.canvasDoc.getShapes();
-    const idx = shapes.findIndex((s) => s.id === shapeId);
-    if (idx === -1 || idx === shapes.length - 1) return;
-    const afterNext = idx + 2 < shapes.length ? shapes[idx + 2]!.zIndex : null;
-    const prev = shapes[idx + 1]!.zIndex;
-    const nextZ = generateKeyBetween(prev, afterNext);
-    this.updateShape(shapeId, { zIndex: nextZ });
-  }
-
-  sendBackward(shapeId: string): void {
-    const shapes = this.canvasDoc.getShapes();
-    const idx = shapes.findIndex((s) => s.id === shapeId);
-    if (idx <= 0) return;
-    const beforePrev = idx - 2 >= 0 ? shapes[idx - 2]!.zIndex : null;
-    const next = shapes[idx - 1]!.zIndex;
-    const nextZ = generateKeyBetween(beforePrev, next);
-    this.updateShape(shapeId, { zIndex: nextZ });
   }
 
   deleteShape(shapeId: string): void {
-    const ops = this.canvasDoc.deleteShape(shapeId);
+    this.sendOps(this.canvasDoc.deleteShape(shapeId));
+  }
+
+  deleteShapes(ids: string[]): void {
+    const ops: CanvasOp[] = [];
+    for (const id of ids) ops.push(...this.canvasDoc.deleteShape(id));
     this.sendOps(ops);
+  }
+
+  restoreShapes(ids: string[]): void {
+    const ops: CanvasOp[] = [];
+    for (const id of ids) ops.push(...this.canvasDoc.restoreShape(id));
+    this.sendOps(ops);
+  }
+
+  /**
+   * Re-stacks shapes. `order` lists shape ids from bottom to top; only shapes whose key no
+   * longer sorts correctly receive a new fractional index, so most reorders touch one register.
+   */
+  applyOrder(order: string[]): void {
+    const byId = new Map(this.canvasDoc.getShapes().map((sh) => [sh.id, sh]));
+    const list = order.map((id) => byId.get(id)).filter((sh): sh is CanvasShape => Boolean(sh));
+    const ops: CanvasOp[] = [];
+    let prev: string | null = null;
+    for (let i = 0; i < list.length; i += 1) {
+      const sh = list[i]!;
+      if (prev === null || sh.zIndex > prev) {
+        prev = sh.zIndex;
+        continue;
+      }
+      let next: string | null = null;
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (list[j]!.zIndex > prev) {
+          next = list[j]!.zIndex;
+          break;
+        }
+      }
+      const key = generateKeyBetween(prev, next);
+      ops.push(...this.canvasDoc.updateShape(sh.id, { zIndex: key }));
+      prev = key;
+    }
+    this.sendOps(ops);
+  }
+
+  reorder(ids: string[], mode: ReorderMode): void {
+    const all = this.canvasDoc.getShapes().map((sh) => sh.id);
+    const picked = new Set(ids);
+    let next = [...all];
+    if (mode === 'front') {
+      next = [...all.filter((id) => !picked.has(id)), ...all.filter((id) => picked.has(id))];
+    } else if (mode === 'back') {
+      next = [...all.filter((id) => picked.has(id)), ...all.filter((id) => !picked.has(id))];
+    } else if (mode === 'forward') {
+      for (let i = next.length - 2; i >= 0; i -= 1) {
+        if (picked.has(next[i]!) && !picked.has(next[i + 1]!)) {
+          [next[i], next[i + 1]] = [next[i + 1]!, next[i]!];
+        }
+      }
+    } else {
+      for (let i = 1; i < next.length; i += 1) {
+        if (picked.has(next[i]!) && !picked.has(next[i - 1]!)) {
+          [next[i], next[i - 1]] = [next[i - 1]!, next[i]!];
+        }
+      }
+    }
+    this.applyOrder(next);
+  }
+
+  /** Moves one shape to `index` (0 = bottom of the stack). Used by layer drag-and-drop. */
+  moveToIndex(id: string, index: number): void {
+    const all = this.canvasDoc.getShapes().map((sh) => sh.id);
+    const from = all.indexOf(id);
+    if (from === -1) return;
+    all.splice(from, 1);
+    all.splice(Math.max(0, Math.min(all.length, index)), 0, id);
+    this.applyOrder(all);
   }
 
   connect(): void {
@@ -235,20 +336,57 @@ export class CanvasCollabClient {
     void this.openConnection();
   }
 
+  /** Reversible (unlike destroy): stops reconnecting and closes the socket; connect() resumes. */
+  disconnect(): void {
+    this.shouldReconnect = false;
+    this.connectRunId += 1;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close(1000, 'Canvas disconnected');
+      } catch {
+        // already closing
+      }
+      this.ws = null;
+    }
+    this.setStatus('offline');
+  }
+
   private async openConnection(): Promise<void> {
     if (!this.shouldReconnect || this.destroyed) return;
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    const runId = ++this.connectRunId;
     this.setStatus('connecting');
 
     let ticketUrl: string;
     try {
       const res = await api.mintWsTicket(this.docId);
       ticketUrl = res.url;
-    } catch {
+    } catch (err) {
+      if (runId !== this.connectRunId || !this.shouldReconnect || this.destroyed) return;
       this.setStatus('offline');
+      // Auth/permission/not-found errors will not heal by retrying.
+      if (err instanceof ApiClientError && [401, 403, 404].includes(err.status)) {
+        this.shouldReconnect = false;
+        this.emit('closed', {
+          code: err.status === 404 ? WS_CLOSE_CODE.NOT_FOUND : WS_CLOSE_CODE.FORBIDDEN,
+          reason: err.message,
+        });
+        return;
+      }
       this.scheduleReconnect();
       return;
     }
-    if (!this.shouldReconnect || this.destroyed) return;
+    if (runId !== this.connectRunId || !this.shouldReconnect || this.destroyed) return;
 
     const ws = new WebSocket(ticketUrl);
     ws.binaryType = 'arraybuffer';
@@ -266,10 +404,13 @@ export class CanvasCollabClient {
       ws.send(encoding.toUint8Array(reqEnc));
 
       const localOps = this.canvasDoc.getAllOps();
-      if (localOps.length > 0) {
+      for (let i = 0; i < localOps.length; i += OPS_PER_FRAME) {
         const pushEnc = encoding.createEncoder();
         encoding.writeVarUint(pushEnc, WS_MESSAGE_TYPE.CANVAS);
-        encoding.writeVarString(pushEnc, JSON.stringify({ type: 'ops', ops: localOps }));
+        encoding.writeVarString(
+          pushEnc,
+          JSON.stringify({ type: 'ops', ops: localOps.slice(i, i + OPS_PER_FRAME) }),
+        );
         ws.send(encoding.toUint8Array(pushEnc));
       }
 
@@ -283,13 +424,13 @@ export class CanvasCollabClient {
     };
 
     ws.onmessage = (event) => {
-      if (this.ws !== ws || !(event.data instanceof ArrayBuffer)) return;
-      const decoder = decoding.createDecoder(new Uint8Array(event.data));
-      const msgType = decoding.readVarUint(decoder);
+      if (this.ws !== ws || this.destroyed || !(event.data instanceof ArrayBuffer)) return;
+      try {
+        const decoder = decoding.createDecoder(new Uint8Array(event.data));
+        const msgType = decoding.readVarUint(decoder);
 
-      if (msgType === WS_MESSAGE_TYPE.CANVAS) {
-        const rawJson = decoding.readVarString(decoder);
-        try {
+        if (msgType === WS_MESSAGE_TYPE.CANVAS) {
+          const rawJson = decoding.readVarString(decoder);
           const parsed = JSON.parse(rawJson) as { type?: string; ops?: CanvasOp[] };
           if (parsed.type === 'ops' && Array.isArray(parsed.ops)) {
             const changed = this.canvasDoc.applyOps(parsed.ops);
@@ -298,30 +439,28 @@ export class CanvasCollabClient {
               this.emit('shapes', this.canvasDoc.getShapes());
             }
           }
-        } catch {
-          // Ignore malformed canvas payload
-        }
-      } else if (msgType === WS_MESSAGE_TYPE.AWARENESS) {
-        try {
+        } else if (msgType === WS_MESSAGE_TYPE.AWARENESS) {
           applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), this);
-        } catch {
-          // Ignore malformed awareness payload
-        }
-      } else if (msgType === WS_MESSAGE_TYPE.CONTROL) {
-        try {
+        } else if (msgType === WS_MESSAGE_TYPE.CONTROL) {
           const parsed = wsControlEventSchema.safeParse(
             JSON.parse(decoding.readVarString(decoder)),
           );
           if (parsed.success) this.emit('control', parsed.data);
-        } catch {
-          // Ignore malformed control event
         }
+      } catch {
+        // Ignore malformed or truncated frames
       }
     };
 
     ws.onclose = (ev) => {
       if (this.ws === ws) this.ws = null;
       this.setStatus('offline');
+      const remoteClients = Array.from(this.awareness.getStates().keys()).filter(
+        (id) => id !== this.awareness.clientID,
+      );
+      if (remoteClients.length > 0) {
+        removeAwarenessStates(this.awareness, remoteClients, this);
+      }
       this.emit('closed', { code: ev.code, reason: ev.reason });
       if (ev.code === WS_CLOSE_CODE.FORBIDDEN || ev.code === WS_CLOSE_CODE.NOT_FOUND) {
         this.shouldReconnect = false;
@@ -350,7 +489,13 @@ export class CanvasCollabClient {
     if (this.destroyed) return;
     this.destroyed = true;
     this.shouldReconnect = false;
+    this.connectRunId += 1;
     if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      this.writeLocalCache();
+    }
     if (this.ws) {
       try {
         this.ws.close(1000, 'Canvas unmounted');

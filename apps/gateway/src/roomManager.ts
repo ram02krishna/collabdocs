@@ -65,6 +65,8 @@ export interface Room {
   ready: boolean;
   readyPromise: Promise<void>;
   destroyTimer: NodeJS.Timeout | null;
+  /** True once teardown has started; the room must no longer accept connections. */
+  destroyed: boolean;
   unsubscribers: Unsubscribe[];
   updateHandler: (update: Uint8Array, origin: unknown) => void;
   awarenessUpdateHandler: (
@@ -108,11 +110,20 @@ function encodeControlFrame(event: WsControlEvent): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
+const CANVAS_OPS_PER_FRAME = 1200;
+
 function encodeCanvasFrame(payload: { type: 'ops'; ops: CanvasOp[] }): Uint8Array {
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, WS_MESSAGE_TYPE.CANVAS);
   encoding.writeVarString(encoder, JSON.stringify(payload));
   return encoding.toUint8Array(encoder);
+}
+
+function sendCanvasOpsChunked(conn: RoomConnection, ops: CanvasOp[]): void {
+  if (ops.length === 0 || conn.ws.readyState !== conn.ws.OPEN) return;
+  for (let i = 0; i < ops.length; i += CANVAS_OPS_PER_FRAME) {
+    conn.ws.send(encodeCanvasFrame({ type: 'ops', ops: ops.slice(i, i + CANVAS_OPS_PER_FRAME) }));
+  }
 }
 
 function collectCanvasOpsFromMap(canvasMap: Y.Map<string>): CanvasOp[] {
@@ -244,17 +255,26 @@ export class RoomManager {
       },
     });
 
+    // Running estimate of the encoded document size. Re-encoding the whole document on every
+    // keystroke is O(document size), so the exact size is only recomputed when the estimate
+    // (which can only over-count) crosses the limit.
+    let approxBytes = 0;
+
     const updateHandler = (update: Uint8Array, origin: unknown) => {
       if (origin === 'load') {
         return;
       }
 
-      if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
-        this.logger.warn({ docId }, 'Reconstructed document exceeded maxDocBytes; closing room');
-        for (const c of connections) {
-          c.ws.close(WS_CLOSE_CODE.MESSAGE_TOO_BIG, 'Document size limit exceeded');
+      approxBytes += update.byteLength;
+      if (approxBytes > this.maxDocBytes) {
+        approxBytes = Y.encodeStateAsUpdate(doc).byteLength;
+        if (approxBytes > this.maxDocBytes) {
+          this.logger.warn({ docId }, 'Reconstructed document exceeded maxDocBytes; closing room');
+          for (const c of connections) {
+            c.ws.close(WS_CLOSE_CODE.MESSAGE_TOO_BIG, 'Document size limit exceeded');
+          }
+          return;
         }
-        return;
       }
 
       // Only the originating node persists and publishes to Redis; updates from Redis are local-only.
@@ -353,6 +373,7 @@ export class RoomManager {
       ready: false,
       readyPromise: Promise.resolve(),
       destroyTimer: null,
+      destroyed: false,
       unsubscribers,
       updateHandler,
       awarenessUpdateHandler,
@@ -370,7 +391,12 @@ export class RoomManager {
           bufferedUpdates.push(decoded.payload);
           return;
         }
-        Y.applyUpdate(doc, decoded.payload, 'redis');
+        try {
+          Y.applyUpdate(doc, decoded.payload, 'redis');
+        } catch (err) {
+          // A malformed message from the bus must never take the whole gateway down.
+          this.logger.warn({ err, docId }, 'Ignoring malformed doc update from PubSub');
+        }
       });
       unsubscribers.push(unsubDoc);
 
@@ -381,7 +407,11 @@ export class RoomManager {
           bufferedAwareness.push(decoded.payload);
           return;
         }
-        applyAwarenessUpdate(awareness, decoded.payload, 'redis');
+        try {
+          applyAwarenessUpdate(awareness, decoded.payload, 'redis');
+        } catch (err) {
+          this.logger.warn({ err, docId }, 'Ignoring malformed awareness update from PubSub');
+        }
       });
       unsubscribers.push(unsubAw);
 
@@ -398,13 +428,22 @@ export class RoomManager {
         Y.applyUpdate(doc, u, 'load');
       }
       for (const buffered of bufferedUpdates) {
-        Y.applyUpdate(doc, buffered, 'redis');
+        try {
+          Y.applyUpdate(doc, buffered, 'redis');
+        } catch (err) {
+          this.logger.warn({ err, docId }, 'Ignoring malformed buffered doc update');
+        }
       }
       for (const bufferedAw of bufferedAwareness) {
-        applyAwarenessUpdate(awareness, bufferedAw, 'redis');
+        try {
+          applyAwarenessUpdate(awareness, bufferedAw, 'redis');
+        } catch (err) {
+          this.logger.warn({ err, docId }, 'Ignoring malformed buffered awareness update');
+        }
       }
 
-      if (Y.encodeStateAsUpdate(doc).byteLength > this.maxDocBytes) {
+      approxBytes = Y.encodeStateAsUpdate(doc).byteLength;
+      if (approxBytes > this.maxDocBytes) {
         throw new Error('Reconstructed document exceeds maximum allowed size');
       }
       room.ready = true;
@@ -493,12 +532,37 @@ export class RoomManager {
       return;
     }
 
+    if (event.type === 'doc_restored') {
+      // The API may have appended the restore update straight to Postgres (no internal gateway
+      // URL configured). Pull it into the live document so connected clients see it now.
+      await this.reloadFromStore(room);
+    }
+
     // Forward doc_restored / comment_updated control notifications
     const frame = encodeControlFrame(event);
     for (const conn of room.connections) {
       if (conn.ws.readyState === conn.ws.OPEN) {
         conn.ws.send(frame);
       }
+    }
+  }
+
+  /**
+   * Re-applies the persisted state to the live document. Yjs updates are idempotent, so this only
+   * introduces what the store has and the room is missing. Applied with origin 'redis' so it is
+   * broadcast to local clients but neither re-persisted nor re-published.
+   */
+  private async reloadFromStore(room: Room): Promise<void> {
+    try {
+      await room.readyPromise;
+      const state = await this.docStore.load(room.docId);
+      if (room.destroyed) return;
+      room.doc.transact(() => {
+        if (state.snapshot) Y.applyUpdate(room.doc, state.snapshot, 'redis');
+        for (const u of state.updates) Y.applyUpdate(room.doc, u, 'redis');
+      }, 'redis');
+    } catch (err) {
+      this.logger.warn({ err, docId: room.docId }, 'Failed to reload document from store');
     }
   }
 
@@ -545,10 +609,7 @@ export class RoomManager {
     // Send existing custom CRDT canvas state if present
     const canvasMap = room.doc.getMap<string>('canvas_registers');
     if (canvasMap.size > 0) {
-      const ops = collectCanvasOpsFromMap(canvasMap);
-      if (ops.length > 0) {
-        conn.ws.send(encodeCanvasFrame({ type: 'ops', ops }));
-      }
+      sendCanvasOpsChunked(conn, collectCanvasOpsFromMap(canvasMap));
     }
 
     return room;
@@ -620,10 +681,7 @@ export class RoomManager {
 
     const canvasMap = room.doc.getMap<string>('canvas_registers');
     if (parsed.data.type === 'sync_req') {
-      const ops = collectCanvasOpsFromMap(canvasMap);
-      if (ops.length > 0 && conn.ws.readyState === conn.ws.OPEN) {
-        conn.ws.send(encodeCanvasFrame({ type: 'ops', ops }));
-      }
+      sendCanvasOpsChunked(conn, collectCanvasOpsFromMap(canvasMap));
       return;
     }
 
@@ -756,29 +814,57 @@ export class RoomManager {
       removeAwarenessStates(room.awareness, [conn.awarenessClientId], conn);
     }
 
-    if (room.connections.size === 0 && !room.destroyTimer) {
+    if (room.connections.size === 0) {
       void room.persistence.flush();
-      room.destroyTimer = setTimeout(() => {
-        void this.destroyRoom(conn.docId);
-      }, this.roomGracePeriodMs);
+      this.scheduleDestroy(room);
     }
   }
 
-  async destroyRoom(docId: string): Promise<void> {
+  private scheduleDestroy(room: Room, delayMs: number = this.roomGracePeriodMs): void {
+    if (room.destroyTimer || room.destroyed) return;
+    room.destroyTimer = setTimeout(() => {
+      room.destroyTimer = null;
+      void this.destroyRoom(room.docId);
+    }, delayMs);
+  }
+
+  /**
+   * Tears down an idle room. Safe against concurrent joins (the room stays registered until the
+   * final flush succeeded and nobody is connected) and never discards unpersisted edits.
+   */
+  async destroyRoom(docId: string, options: { force?: boolean } = {}): Promise<void> {
     const room = this.rooms.get(docId);
-    if (!room) return;
+    if (!room || room.destroyed) return;
     if (room.destroyTimer) {
       clearTimeout(room.destroyTimer);
       room.destroyTimer = null;
     }
+    if (!options.force && room.connections.size > 0) return;
+
+    await room.persistence.flush();
+
+    if (!options.force) {
+      // Someone joined while flushing, or the store is unavailable: keep the room (and its data).
+      if (room.connections.size > 0) return;
+      if (room.persistence.getQueuedBytes() > 0) {
+        this.logger.warn({ docId }, 'Room has unpersisted updates; postponing teardown');
+        this.scheduleDestroy(room, Math.max(this.roomGracePeriodMs, 5_000));
+        return;
+      }
+    }
+
+    // No awaits between the checks above and unregistering, so a new connection either joined the
+    // room before this point (and aborted the teardown) or will create a fresh room afterwards.
+    room.destroyed = true;
+    this.rooms.delete(docId);
+    this.metrics?.wsRoomsActive.set(this.rooms.size);
+
     await Promise.allSettled(room.unsubscribers.map((u) => u()));
     await room.persistence.dispose();
     room.doc.off('update', room.updateHandler);
     room.awareness.off('update', room.awarenessUpdateHandler);
     room.awareness.destroy();
     room.doc.destroy();
-    this.rooms.delete(docId);
-    this.metrics?.wsRoomsActive.set(this.rooms.size);
     this.logger.info({ docId, nodeId: this.nodeId }, 'Destroyed idle room');
   }
 
@@ -791,6 +877,8 @@ export class RoomManager {
     await room.readyPromise;
     restoreDocContentFromState(room.doc, versionState, userId ? { userId } : 'restore-forward');
     await room.persistence.flush();
+    // A restore may be the only thing that ever touches this room on this node; do not leak it.
+    if (room.connections.size === 0) this.scheduleDestroy(room);
     this.logger.info({ docId, userId }, 'Restored document forward via transaction');
   }
 
@@ -805,6 +893,6 @@ export class RoomManager {
         conn.ws.close(code, reason);
       }
     }
-    await Promise.all(docIds.map((docId) => this.destroyRoom(docId)));
+    await Promise.all(docIds.map((docId) => this.destroyRoom(docId, { force: true })));
   }
 }

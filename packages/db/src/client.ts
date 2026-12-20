@@ -1,33 +1,45 @@
-import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import postgres, { type Sql } from 'postgres';
-import * as schema from './schema.js';
+import { Prisma, PrismaClient } from '@prisma/client';
 
-export type Database = PostgresJsDatabase<typeof schema>;
+export { Prisma, PrismaClient };
+export type Database = PrismaClient;
+
+export interface CommentAnchor {
+  start: unknown;
+  end: unknown;
+  quote?: string;
+}
 
 export interface DbClient {
   db: Database;
-  sql: Sql;
   ping: () => Promise<boolean>;
   close: () => Promise<void>;
 }
 
+function withConnectionLimit(url: string, max?: number): string {
+  if (!max) return url;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has('connection_limit')) {
+      parsed.searchParams.set('connection_limit', String(max));
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 export function createDb(url: string, options?: { max?: number }): DbClient {
-  const sql = postgres(url, {
-    max: options?.max ?? 10,
-    onnotice: () => {
-      // Suppress noisy Postgres NOTICE logs (e.g., IF NOT EXISTS).
-    },
+  const db = new PrismaClient({
+    datasourceUrl: withConnectionLimit(url, options?.max),
   });
-  const db = drizzle(sql, { schema });
   return {
     db,
-    sql,
     ping: async () => {
-      await sql`SELECT 1`;
+      await db.$queryRaw`SELECT 1`;
       return true;
     },
     close: async () => {
-      await sql.end({ timeout: 5 });
+      await db.$disconnect();
     },
   };
 }

@@ -68,6 +68,16 @@ export class PersistenceQueue {
   }
 
   async flush(): Promise<void> {
+    if (this.flushingPromise) {
+      // Join the in-flight write. If it failed it has already scheduled a backed-off retry;
+      // re-flushing here would hammer a struggling database and defeat that backoff.
+      await this.flushingPromise;
+      if (this.pendingUpdates.length > 0 && !this.disposed && !this.retryTimer) {
+        await this.flush();
+      }
+      return;
+    }
+
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -75,14 +85,6 @@ export class PersistenceQueue {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
-    }
-
-    if (this.flushingPromise) {
-      await this.flushingPromise;
-      if (this.pendingUpdates.length > 0 && !this.disposed) {
-        await this.flush();
-      }
-      return;
     }
 
     if (this.pendingUpdates.length === 0) {

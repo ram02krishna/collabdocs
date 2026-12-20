@@ -1,0 +1,202 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [citext, pgcrypto]
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique(map: "users_email_unique") @db.Citext
+  name         String
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  refreshTokens        RefreshToken[]
+  ownedWorkspaces      Workspace[]
+  workspaceMemberships WorkspaceMember[]
+  createdDocuments     Document[]
+  docPermissions       DocPermission[]
+  docUpdates           DocUpdate[]
+  docVersions          DocVersion[]
+  comments             Comment[]
+  assets               Asset[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  familyId  String    @map("family_id") @db.Uuid
+  tokenHash String    @unique(map: "refresh_tokens_token_hash_unique") @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "refresh_tokens_user_idx")
+  @@index([familyId], map: "refresh_tokens_family_idx")
+  @@map("refresh_tokens")
+}
+
+model Workspace {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  ownerId   String   @map("owner_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner     User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  members   WorkspaceMember[]
+  documents Document[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  workspaceId String @map("workspace_id") @db.Uuid
+  userId      String @map("user_id") @db.Uuid
+  role        String
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId], map: "workspace_members_workspace_id_user_id_pk")
+  @@index([userId], map: "workspace_members_user_idx")
+  @@map("workspace_members")
+}
+
+model Document {
+  id          String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String                   @map("workspace_id") @db.Uuid
+  parentId    String?                  @map("parent_id") @db.Uuid
+  title       String
+  type        String                   @default("doc")
+  createdBy   String                   @map("created_by") @db.Uuid
+  createdAt   DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                 @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?                @map("deleted_at") @db.Timestamptz(6)
+  plainText   String                   @default("") @map("plain_text")
+  search      Unsupported("tsvector")?
+
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator     User            @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  permissions DocPermission[]
+  shareLinks  ShareLink[]
+  updates     DocUpdate[]
+  snapshot    DocSnapshot?
+  versions    DocVersion[]
+  comments    Comment[]
+  assets      Asset[]
+
+  @@index([workspaceId], map: "documents_workspace_idx")
+  @@index([search], type: Gin, map: "documents_search_gin_idx")
+  @@map("documents")
+}
+
+model DocPermission {
+  docId  String @map("doc_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  role   String
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([docId, userId], map: "doc_permissions_doc_id_user_id_pk")
+  @@index([userId], map: "doc_permissions_user_idx")
+  @@map("doc_permissions")
+}
+
+model ShareLink {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  docId     String    @map("doc_id") @db.Uuid
+  tokenHash String    @unique(map: "share_links_token_hash_unique") @map("token_hash")
+  role      String
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@index([docId], map: "share_links_doc_idx")
+  @@map("share_links")
+}
+
+model DocUpdate {
+  id         BigInt   @id @default(autoincrement())
+  docId      String   @map("doc_id") @db.Uuid
+  update     Bytes
+  originUser String?  @map("origin_user") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  origin   User?    @relation(fields: [originUser], references: [id], onDelete: SetNull)
+
+  @@index([docId, id], map: "doc_updates_doc_id_id_idx")
+  @@map("doc_updates")
+}
+
+model DocSnapshot {
+  docId        String   @id @map("doc_id") @db.Uuid
+  state        Bytes
+  upToUpdateId BigInt   @map("up_to_update_id")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@map("doc_snapshots")
+}
+
+model DocVersion {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  docId     String   @map("doc_id") @db.Uuid
+  kind      String
+  label     String?
+  state     Bytes
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  creator  User?    @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([docId, createdAt], map: "doc_versions_doc_created_idx")
+  @@map("doc_versions")
+}
+
+model Comment {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  docId      String    @map("doc_id") @db.Uuid
+  parentId   String?   @map("parent_id") @db.Uuid
+  authorId   String    @map("author_id") @db.Uuid
+  body       String
+  anchor     Json?
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([docId], map: "comments_doc_idx")
+  @@map("comments")
+}
+
+model Asset {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  docId      String   @map("doc_id") @db.Uuid
+  uploaderId String   @map("uploader_id") @db.Uuid
+  objectKey  String   @map("object_key")
+  mime       String
+  sizeBytes  Int      @map("size_bytes")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  uploader User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+
+  @@index([docId], map: "assets_doc_idx")
+  @@map("assets")
+}

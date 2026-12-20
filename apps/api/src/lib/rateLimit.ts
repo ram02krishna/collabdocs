@@ -16,6 +16,7 @@ interface Bucket {
 
 export class FixedWindowRateLimiter implements RateLimiter {
   private readonly buckets = new Map<string, Bucket>();
+  private nextSweepAt = 0;
 
   constructor(
     private readonly maxRequests: number,
@@ -25,6 +26,7 @@ export class FixedWindowRateLimiter implements RateLimiter {
 
   consume(key: string): RateLimitResult {
     const current = this.now();
+    this.sweep(current);
     const existing = this.buckets.get(key);
 
     if (!existing || current >= existing.resetAt) {
@@ -54,5 +56,14 @@ export class FixedWindowRateLimiter implements RateLimiter {
 
   reset(): void {
     this.buckets.clear();
+  }
+
+  /** Drops expired buckets so the map cannot grow without bound (e.g. random-email floods). */
+  private sweep(current: number): void {
+    if (current < this.nextSweepAt) return;
+    this.nextSweepAt = current + this.windowMs;
+    for (const [key, bucket] of this.buckets) {
+      if (current >= bucket.resetAt) this.buckets.delete(key);
+    }
   }
 }

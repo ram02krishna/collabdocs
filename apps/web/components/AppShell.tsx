@@ -1,27 +1,57 @@
 'use client';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ChevronRight,
+  Check,
+  ChevronsUpDown,
   FileText,
   FolderPlus,
+  Home,
   LayoutGrid,
   LogOut,
+  PanelLeft,
   Pencil,
   Plus,
   Search,
   Trash2,
-  User as UserIcon,
+  Users,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, ApiClientError, type ApiDocument } from '@/lib/api';
+import { usePathname } from 'next/navigation';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
+import type { ApiDocument, ApiWorkspace } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
 import { SearchPalette } from './SearchPalette';
-import { useToast } from './ToastProvider';
+import { ThemeToggle } from './ThemeProvider';
+import { TOPBAR_ACTIONS_ID, TOPBAR_SLOT_ID } from './TopBar';
+import { TrashModal } from './TrashModal';
+import { WorkspaceMembersModal } from './WorkspaceMembersModal';
+import {
+  Avatar,
+  Button,
+  IconButton,
+  Input,
+  Kbd,
+  LogoMark,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  MenuTrigger,
+  Modal,
+} from './ui';
+import { canEditRole, isOwnerRole, useWorkspace } from './WorkspaceProvider';
 
 function buildDocumentTree(docs: ApiDocument[]) {
   const byParent = new Map<string | null, ApiDocument[]>();
@@ -35,28 +65,540 @@ function buildDocumentTree(docs: ApiDocument[]) {
   return byParent;
 }
 
-export function AppShell({
-  children,
-  topBarExtra,
-}: {
-  children: ReactNode;
-  topBarExtra?: ReactNode;
-}) {
-  const { user, isLoading: authLoading, logout } = useAuth();
-  const { notify } = useToast();
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const pathname = usePathname();
+interface ShellContextValue {
+  setFocus: (on: boolean) => void;
+}
 
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
-  const [newDocTitle, setNewDocTitle] = useState('');
-  const [newDocType, setNewDocType] = useState<'doc' | 'canvas'>('doc');
-  const [newDocDialogOpen, setNewDocDialogOpen] = useState(false);
-  const [newWsName, setNewWsName] = useState('');
-  const [newWsDialogOpen, setNewWsDialogOpen] = useState(false);
-  const [renameDoc, setRenameDoc] = useState<ApiDocument | null>(null);
-  const [renameTitle, setRenameTitle] = useState('');
+const ShellContext = createContext<ShellContextValue | null>(null);
+
+/**
+ * While `active`, the shell tucks the sidebar away behind the menu button so the page (e.g. the
+ * canvas) gets the full width. Pages opt in; the shell restores itself when they unmount.
+ */
+export function useShellFocus(active: boolean): void {
+  const ctx = useContext(ShellContext);
+  useEffect(() => {
+    if (!active || !ctx) return;
+    ctx.setFocus(true);
+    return () => ctx.setFocus(false);
+  }, [active, ctx]);
+}
+
+function DocIcon({
+  type,
+  active,
+  className,
+}: {
+  type: ApiDocument['type'];
+  active?: boolean;
+  className?: string;
+}) {
+  const Icon = type === 'canvas' ? LayoutGrid : FileText;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md transition-colors',
+        type === 'canvas' || active ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
+        className,
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
+interface SidebarProps {
+  onNewDoc: (type: 'doc' | 'canvas') => void;
+  onNewWorkspace: () => void;
+  onOpenMembers: () => void;
+  onOpenTrash: () => void;
+  onDeleteWorkspace: (workspace: ApiWorkspace) => void;
+  onRename: (id: string, title: string) => Promise<void>;
+  onDelete: (doc: ApiDocument) => void;
+}
+
+function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="mb-1 flex items-center justify-between px-2">
+      <span className="text-[11px] font-semibold tracking-wide text-faint">{children}</span>
+      {action}
+    </div>
+  );
+}
+
+function SidebarContent({
+  onNewDoc,
+  onNewWorkspace,
+  onOpenMembers,
+  onOpenTrash,
+  onDeleteWorkspace,
+  onRename,
+  onDelete,
+}: SidebarProps) {
+  const pathname = usePathname();
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const {
+    workspaces,
+    workspacesLoading,
+    activeWorkspace,
+    selectWorkspace,
+    documents,
+    documentsLoading,
+    sharedDocuments,
+    trashedDocuments,
+  } = useWorkspace();
+
+  const tree = useMemo(() => buildDocumentTree(documents), [documents]);
+
+  function startRename(doc: ApiDocument) {
+    setEditingId(doc.id);
+    setEditingTitle(doc.title);
+  }
+
+  function cancelRename() {
+    setEditingId(null);
+    setEditingTitle('');
+  }
+
+  async function commitRename(doc: ApiDocument) {
+    const next = editingTitle.trim();
+    if (!next || next === doc.title) {
+      cancelRename();
+      return;
+    }
+    setSavingId(doc.id);
+    try {
+      await onRename(doc.id, next);
+      cancelRename();
+    } catch {
+      // provider already surfaced toast; keep input open so user can retry or cancel
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function renderTree(parentId: string | null, depth = 0): ReactNode {
+    const items = tree.get(parentId) ?? [];
+    if (items.length === 0) return null;
+    return (
+      <ul className="space-y-0.5" role={depth === 0 ? 'tree' : 'group'}>
+        {items.map((doc) => {
+          const active = pathname === `/d/${doc.id}`;
+          const isEditing = editingId === doc.id;
+          return (
+            <li key={doc.id} role="treeitem" aria-selected={active}>
+              {isEditing ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void commitRename(doc);
+                  }}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-[10px] bg-surface py-0.5 pr-1 text-sm ring-1 ring-brand shadow-ring',
+                  )}
+                  style={{ paddingLeft: `${depth * 14 + 6}px` }}
+                >
+                  <DocIcon type={doc.type} active={active} />
+                  <input
+                    autoFocus
+                    maxLength={200}
+                    value={editingTitle}
+                    aria-label={`Rename ${doc.title} input`}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setEditingTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelRename();
+                      }
+                    }}
+                    onBlur={() => {
+                      if (savingId !== doc.id) void commitRename(doc);
+                    }}
+                    className="h-7 min-w-0 flex-1 bg-transparent text-sm text-fg focus:outline-none"
+                  />
+                  <IconButton
+                    type="submit"
+                    label="Save name"
+                    size="sm"
+                    noTooltip
+                    onMouseDown={(e) => e.preventDefault()}
+                    disabled={!editingTitle.trim() || savingId === doc.id}
+                  >
+                    <Check className="h-3.5 w-3.5 text-brand-ink" />
+                  </IconButton>
+                  <IconButton
+                    label="Cancel rename"
+                    size="sm"
+                    noTooltip
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={cancelRename}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </IconButton>
+                </form>
+              ) : (
+                <div
+                  className={cn(
+                    'group flex items-center rounded-[10px] pr-1 text-sm transition-colors',
+                    active
+                      ? 'bg-brand-soft font-semibold text-brand-ink'
+                      : 'text-fg/80 hover:bg-subtle hover:text-fg',
+                  )}
+                  style={{ paddingLeft: `${depth * 14 + 6}px` }}
+                >
+                  <Link
+                    href={`/d/${doc.id}`}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5"
+                  >
+                    <DocIcon type={doc.type} active={active} />
+                    <span className="truncate">{doc.title}</span>
+                  </Link>
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100">
+                    {canEditRole(doc.role) ? (
+                      <IconButton
+                        label={`Rename ${doc.title}`}
+                        size="sm"
+                        noTooltip
+                        onClick={() => startRename(doc)}
+                        className="hover:bg-hover"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </IconButton>
+                    ) : null}
+                    {isOwnerRole(doc.role) ? (
+                      <IconButton
+                        label={`Delete ${doc.title}`}
+                        size="sm"
+                        tone="danger"
+                        noTooltip
+                        onClick={() => onDelete(doc)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </IconButton>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+              {renderTree(doc.id, depth + 1)}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="flex h-full w-[272px] flex-col">
+      <div className="flex h-14 shrink-0 items-center px-4">
+        <Link href="/" className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
+          <LogoMark />
+          <span>CollabDocs</span>
+        </Link>
+      </div>
+
+      <div className="px-3 pb-3">
+        <div>
+          <SectionLabel
+            action={
+              <div className="-mr-1 flex items-center gap-0.5">
+                {activeWorkspace ? (
+                  <IconButton
+                    label="Workspace members"
+                    size="md"
+                    tooltipSide="right"
+                    onClick={onOpenMembers}
+                  >
+                    <Users className="h-4 w-4" />
+                  </IconButton>
+                ) : null}
+                <IconButton
+                  label="New workspace"
+                  size="md"
+                  tooltipSide="right"
+                  onClick={onNewWorkspace}
+                >
+                  <FolderPlus className="h-4 w-4" />
+                </IconButton>
+              </div>
+            }
+          >
+            Workspace
+          </SectionLabel>
+          {workspacesLoading ? (
+            <div className="h-11 animate-pulse rounded-xl bg-subtle" />
+          ) : workspaces.length > 0 ? (
+            <Menu open={wsMenuOpen} onOpenChange={setWsMenuOpen}>
+              <MenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Select workspace"
+                  className="group flex h-11 w-full items-center gap-2.5 rounded-xl border border-line-strong bg-surface px-2.5 text-left shadow-card transition hover:border-faint hover:bg-subtle/40 focus-visible:border-brand focus-visible:shadow-ring focus-visible:outline-none"
+                >
+                  <span
+                    aria-hidden
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#7a64f5] to-[#5b46d6] text-xs font-bold text-white shadow-sm"
+                  >
+                    {(activeWorkspace?.name ?? 'W').charAt(0).toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold leading-tight text-fg">
+                      {activeWorkspace?.name ?? 'Select workspace'}
+                    </span>
+                    <span className="block truncate text-[11px] capitalize leading-tight text-muted">
+                      {activeWorkspace?.role ?? 'member'}
+                    </span>
+                  </span>
+                  <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted transition group-hover:text-fg" />
+                </button>
+              </MenuTrigger>
+              <MenuContent align="start" className="w-[248px]">
+                <MenuLabel>Workspaces</MenuLabel>
+                <div className="space-y-0.5">
+                  {workspaces.map((ws) => {
+                    const selected = ws.id === activeWorkspace?.id;
+                    return (
+                      <div key={ws.id} className="group/ws flex items-center gap-1">
+                        <MenuItem
+                          onSelect={() => selectWorkspace(ws.id)}
+                          className={cn(
+                            'min-w-0 flex-1 py-1.5',
+                            selected && 'bg-brand-soft/60 font-semibold text-brand-ink',
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
+                                selected
+                                  ? 'bg-gradient-to-br from-[#7a64f5] to-[#5b46d6] text-white shadow-sm'
+                                  : 'bg-subtle text-muted',
+                              )}
+                            >
+                              {ws.name.charAt(0).toUpperCase()}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm leading-tight">
+                                {ws.name}
+                              </span>
+                              <span className="block truncate text-[11px] font-normal capitalize leading-tight text-muted">
+                                {ws.role}
+                              </span>
+                            </span>
+                            {selected ? (
+                              <Check className="h-4 w-4 shrink-0 text-brand-ink" />
+                            ) : null}
+                          </span>
+                        </MenuItem>
+                        {isOwnerRole(ws.role) ? (
+                          <IconButton
+                            label={`Delete workspace ${ws.name}`}
+                            size="md"
+                            tone="danger"
+                            noTooltip
+                            onClick={() => {
+                              setWsMenuOpen(false);
+                              onDeleteWorkspace(ws);
+                            }}
+                            className="mr-0.5"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </IconButton>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </MenuContent>
+            </Menu>
+          ) : (
+            <p className="px-2 text-xs text-muted">No workspaces</p>
+          )}
+        </div>
+      </div>
+
+      <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" aria-label="Documents">
+        <Link
+          href="/"
+          className={cn(
+            'mb-4 flex items-center gap-2.5 rounded-[10px] px-1.5 py-1.5 text-sm transition-colors',
+            pathname === '/'
+              ? 'bg-brand-soft font-semibold text-brand-ink'
+              : 'text-fg/80 hover:bg-subtle hover:text-fg',
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              'flex h-[22px] w-[22px] items-center justify-center rounded-md',
+              pathname === '/' ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
+            )}
+          >
+            <Home className="h-3.5 w-3.5" />
+          </span>
+          Home
+        </Link>
+
+        <SectionLabel
+          action={
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="soft"
+                  disabled={!activeWorkspace}
+                  aria-label="New document"
+                  icon={<Plus className="h-3.5 w-3.5" />}
+                  className="-mr-1 h-7 gap-1 rounded-lg px-2.5 text-xs font-semibold"
+                >
+                  New
+                </Button>
+              </MenuTrigger>
+              <MenuContent align="end" className="min-w-[190px]">
+                <MenuItem icon={<FileText className="h-4 w-4" />} onSelect={() => onNewDoc('doc')}>
+                  New document
+                </MenuItem>
+                <MenuItem
+                  icon={<LayoutGrid className="h-4 w-4" />}
+                  onSelect={() => onNewDoc('canvas')}
+                >
+                  New canvas
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          }
+        >
+          Documents
+        </SectionLabel>
+
+        {documentsLoading ? (
+          <div className="space-y-2 px-1">
+            <div className="h-8 animate-pulse rounded-[10px] bg-subtle" />
+            <div className="h-8 animate-pulse rounded-[10px] bg-subtle" />
+            <div className="h-8 animate-pulse rounded-[10px] bg-subtle" />
+          </div>
+        ) : documents.length > 0 ? (
+          renderTree(null)
+        ) : (
+          <p className="rounded-xl border border-dashed border-line-strong p-3 text-center text-xs text-muted">
+            No documents yet. Create one to get started.
+          </p>
+        )}
+
+        {sharedDocuments.length > 0 ? (
+          <div className="mt-6">
+            <SectionLabel>
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="h-3 w-3" /> Shared with me
+              </span>
+            </SectionLabel>
+            <ul className="space-y-0.5">
+              {sharedDocuments.map((doc) => {
+                const active = pathname === `/d/${doc.id}`;
+                return (
+                  <li key={doc.id}>
+                    <Link
+                      href={`/d/${doc.id}`}
+                      className={cn(
+                        'flex items-center gap-2.5 rounded-[10px] px-1.5 py-1.5 text-sm transition-colors',
+                        active
+                          ? 'bg-brand-soft font-semibold text-brand-ink'
+                          : 'text-fg/80 hover:bg-subtle hover:text-fg',
+                      )}
+                    >
+                      <DocIcon type={doc.type} active={active} />
+                      <span className="truncate">{doc.title}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+      </nav>
+
+      <div className="shrink-0 border-t border-line p-2.5">
+        <button
+          type="button"
+          onClick={onOpenTrash}
+          className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm text-muted transition hover:bg-subtle hover:text-fg"
+        >
+          <Trash2 className="h-4 w-4 shrink-0" />
+          <span className="flex-1 text-left">Trash</span>
+          {trashedDocuments.length > 0 ? (
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-fg">
+              {trashedDocuments.length}
+            </span>
+          ) : null}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { user, isLoading: authLoading, logout } = useAuth();
+  const {
+    activeWorkspace,
+    createDocument,
+    createWorkspace,
+    deleteWorkspace,
+    renameDocument,
+    deleteDocument,
+  } = useWorkspace();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [focusCount, setFocusCount] = useState(0);
+  const focusMode = focusCount > 0;
+  const shellContext = useMemo<ShellContextValue>(
+    () => ({ setFocus: (on) => setFocusCount((n) => Math.max(0, n + (on ? 1 : -1))) }),
+    [],
+  );
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('collabdocs-sidebar') === 'closed') setSidebarOpen(false);
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+
+  function toggleSidebar() {
+    const desktop = window.matchMedia('(min-width: 1024px)').matches;
+    if (desktop && !focusMode) {
+      setSidebarOpen((open) => {
+        try {
+          localStorage.setItem('collabdocs-sidebar', open ? 'closed' : 'open');
+        } catch {
+          /* storage unavailable */
+        }
+        return !open;
+      });
+    } else {
+      setDrawerOpen(true);
+    }
+  }
   const [searchOpen, setSearchOpen] = useState(false);
+  const [newDocType, setNewDocType] = useState<'doc' | 'canvas' | null>(null);
+  const [newDocTitle, setNewDocTitle] = useState('');
+  const [newWsOpen, setNewWsOpen] = useState(false);
+  const [newWsName, setNewWsName] = useState('');
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [deleteWsTarget, setDeleteWsTarget] = useState<ApiWorkspace | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ApiDocument | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -69,457 +611,328 @@ export function AppShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const { data: workspacesData, isLoading: wsLoading } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: async () => (await api.listWorkspaces()).workspaces,
-    enabled: Boolean(user),
-  });
-
-  const activeWorkspace = useMemo(() => {
-    if (!workspacesData || workspacesData.length === 0) return null;
-    if (selectedWorkspaceId) {
-      const found = workspacesData.find((w) => w.id === selectedWorkspaceId);
-      if (found) return found;
+  async function guarded(action: () => Promise<unknown>, onDone: () => void) {
+    setBusy(true);
+    try {
+      await action();
+      onDone();
+    } catch {
+      // the provider already surfaced a toast
+    } finally {
+      setBusy(false);
     }
-    return workspacesData[0] ?? null;
-  }, [workspacesData, selectedWorkspaceId]);
+  }
 
-  const { data: docsData, isLoading: docsLoading } = useQuery({
-    queryKey: ['documents', activeWorkspace?.id ?? 'all'],
-    queryFn: async () => (await api.listDocuments(activeWorkspace?.id)).documents,
-    enabled: Boolean(user && activeWorkspace),
-  });
-
-  const createWorkspaceMutation = useMutation({
-    mutationFn: (name: string) => api.createWorkspace({ name }),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
-      setSelectedWorkspaceId(res.workspace.id);
-      setNewWsName('');
-      setNewWsDialogOpen(false);
-      notify(`Created workspace "${res.workspace.name}"`, 'success');
-    },
-    onError: (err) => {
-      notify(err instanceof ApiClientError ? err.message : 'Failed to create workspace', 'error');
-    },
-  });
-
-  const createDocMutation = useMutation({
-    mutationFn: (input: { workspaceId: string; title: string; type: 'doc' | 'canvas' }) =>
-      api.createDocument(input),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['documents'] });
-      setNewDocTitle('');
-      setNewDocType('doc');
-      setNewDocDialogOpen(false);
-      notify(`Created "${res.document.title}"`, 'success');
-      router.push(`/d/${res.document.id}`);
-    },
-    onError: (err) => {
-      notify(err instanceof ApiClientError ? err.message : 'Failed to create document', 'error');
-    },
-  });
-
-  const renameDocMutation = useMutation({
-    mutationFn: (input: { id: string; title: string }) =>
-      api.renameDocument(input.id, { title: input.title }),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['documents'] });
-      void queryClient.invalidateQueries({ queryKey: ['document', res.document.id] });
-      setRenameDoc(null);
-      notify(`Renamed to "${res.document.title}"`, 'success');
-    },
-    onError: (err) => {
-      notify(err instanceof ApiClientError ? err.message : 'Failed to rename document', 'error');
-    },
-  });
-
-  const deleteDocMutation = useMutation({
-    mutationFn: (id: string) => api.deleteDocument(id),
-    onSuccess: (_res, id) => {
-      void queryClient.invalidateQueries({ queryKey: ['documents'] });
-      notify('Document moved to trash', 'info');
-      if (pathname === `/d/${id}`) {
-        router.push('/');
-      }
-    },
-    onError: (err) => {
-      notify(err instanceof ApiClientError ? err.message : 'Failed to delete document', 'error');
-    },
-  });
-
-  const tree = useMemo(() => buildDocumentTree(docsData ?? []), [docsData]);
-
-  function renderTree(parentId: string | null, depth = 0): ReactNode {
-    const items = tree.get(parentId) ?? [];
-    if (items.length === 0) return null;
-    return (
-      <ul className="space-y-0.5" role={depth === 0 ? 'tree' : 'group'}>
-        {items.map((doc) => {
-          const isActive = pathname === `/d/${doc.id}`;
-          const childrenNodes = renderTree(doc.id, depth + 1);
-          return (
-            <li key={doc.id} role="treeitem" aria-selected={isActive}>
-              <div
-                className={`group flex items-center justify-between rounded-md px-2 py-1.5 text-sm transition ${
-                  isActive
-                    ? 'bg-slate-200 font-medium text-slate-900 dark:bg-slate-800 dark:text-slate-50'
-                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-900'
-                }`}
-                style={{ paddingLeft: `${depth * 14 + 8}px` }}
-              >
-                <Link
-                  href={`/d/${doc.id}`}
-                  className="flex min-w-0 flex-1 items-center gap-2 focus:outline-none focus-visible:underline"
-                >
-                  {doc.type === 'canvas' ? (
-                    <LayoutGrid className="h-4 w-4 shrink-0 text-blue-500" />
-                  ) : (
-                    <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-                  )}
-                  <span className="truncate">{doc.title}</span>
-                </Link>
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
-                  <button
-                    type="button"
-                    aria-label={`Rename ${doc.title}`}
-                    onClick={() => {
-                      setRenameDoc(doc);
-                      setRenameTitle(doc.title);
-                    }}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-700 dark:hover:text-slate-100"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${doc.title}`}
-                    onClick={() => deleteDocMutation.mutate(doc.id)}
-                    className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-950 dark:hover:text-red-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              {childrenNodes}
-            </li>
-          );
-        })}
-      </ul>
+  function submitNewDoc(e: FormEvent) {
+    e.preventDefault();
+    if (!newDocType) return;
+    const title =
+      newDocTitle.trim() || (newDocType === 'canvas' ? 'Untitled canvas' : 'Untitled document');
+    void guarded(
+      () => createDocument({ title, type: newDocType }),
+      () => {
+        setNewDocType(null);
+        setNewDocTitle('');
+      },
     );
   }
+
+  const sidebar = (
+    <SidebarContent
+      onNewDoc={(type) => {
+        setNewDocTitle('');
+        setNewDocType(type);
+      }}
+      onNewWorkspace={() => setNewWsOpen(true)}
+      onOpenMembers={() => setMembersOpen(true)}
+      onOpenTrash={() => setTrashOpen(true)}
+      onDeleteWorkspace={setDeleteWsTarget}
+      onRename={renameDocument}
+      onDelete={setDeleteTarget}
+    />
+  );
 
   if (authLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <div className="text-sm text-slate-500">Loading workspace...</div>
+        <div className="flex flex-col items-center gap-3 text-sm text-muted animate-fade-in">
+          <LogoMark className="h-10 w-10 animate-pulse" />
+          Loading your workspace…
+        </div>
       </div>
     );
   }
 
+  const inlineSidebar = sidebarOpen && !focusMode;
+
   return (
-    <div className="flex min-h-screen bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50">
-        <div className="flex h-14 items-center justify-between border-b border-slate-200 px-3 dark:border-slate-800">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-slate-900 text-xs font-bold text-white dark:bg-slate-100 dark:text-slate-900">
-              C
-            </span>
-            <span>CollabDocs</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            aria-label="Search documents"
-            title="Search (Ctrl+K)"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Ctrl+K</span>
-          </button>
-        </div>
-
-        {/* Workspace Switcher */}
-        <div className="border-b border-slate-200 p-3 dark:border-slate-800">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Workspace
-            </span>
-            <button
-              type="button"
-              onClick={() => setNewWsDialogOpen(true)}
-              aria-label="New workspace"
-              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {wsLoading ? (
-            <div className="h-8 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-          ) : workspacesData && workspacesData.length > 0 ? (
-            <select
-              aria-label="Select workspace"
-              value={activeWorkspace?.id ?? ''}
-              onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-            >
-              {workspacesData.map((ws) => (
-                <option key={ws.id} value={ws.id}>
-                  {ws.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="text-xs text-slate-500">No workspaces</div>
+    <ShellContext.Provider value={shellContext}>
+      <div className="flex h-screen overflow-hidden bg-bg">
+        <aside
+          aria-label="Sidebar"
+          aria-hidden={!inlineSidebar}
+          className={cn(
+            'hidden shrink-0 overflow-hidden border-r border-line bg-surface transition-[width] duration-200 ease-out lg:block',
+            inlineSidebar ? 'w-[272px]' : 'w-0 border-r-0',
           )}
-        </div>
+          {...(!inlineSidebar ? { inert: true } : {})}
+        >
+          {sidebar}
+        </aside>
 
-        {/* Documents list */}
-        <div className="flex-1 overflow-y-auto p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Documents
-            </span>
-            <button
-              type="button"
-              disabled={!activeWorkspace}
-              onClick={() => setNewDocDialogOpen(true)}
-              aria-label="New document"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+        <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay
+              className={cn(
+                'fixed inset-0 z-40 animate-fade-in bg-fg/25 backdrop-blur-[2px]',
+                !focusMode && 'lg:hidden',
+              )}
+            />
+            <Dialog.Content
+              aria-describedby={undefined}
+              className={cn(
+                'fixed inset-y-0 left-0 z-50 w-[82vw] max-w-[272px] animate-slide-in-left bg-surface shadow-pop focus:outline-none',
+                !focusMode && 'lg:hidden',
+              )}
             >
-              <Plus className="h-3.5 w-3.5" />
-              New
-            </button>
-          </div>
+              <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+              {sidebar}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
 
-          {docsLoading ? (
-            <div className="space-y-2">
-              <div className="h-7 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="h-7 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <IconButton
+                label={inlineSidebar ? 'Collapse sidebar' : 'Open sidebar'}
+                onClick={toggleSidebar}
+                tooltipSide="bottom"
+              >
+                <PanelLeft className="h-[18px] w-[18px]" />
+              </IconButton>
+              {!inlineSidebar ? (
+                <Link href="/" aria-label="CollabDocs home" className="hidden shrink-0 sm:block">
+                  <LogoMark className="h-7 w-7 rounded-lg" />
+                </Link>
+              ) : null}
+              <Link
+                href="/"
+                className="hidden max-w-[9rem] shrink-0 truncate rounded-lg px-1.5 py-1 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-fg xl:block"
+              >
+                {activeWorkspace?.name ?? 'Workspace'}
+              </Link>
+              <div id={TOPBAR_SLOT_ID} className="flex min-w-0 items-center gap-1.5" />
             </div>
-          ) : docsData && docsData.length > 0 ? (
-            renderTree(null)
-          ) : (
-            <p className="rounded-md border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">
-              No documents yet. Create one to start editing.
-            </p>
-          )}
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Open search"
+              className="hidden h-9 w-[190px] shrink-0 items-center gap-2 rounded-full bg-subtle px-3 text-sm text-muted transition hover:bg-hover hover:text-fg lg:flex xl:w-[260px]"
+            >
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-left">Search documents</span>
+              <Kbd className="shrink-0">Ctrl K</Kbd>
+            </button>
+
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <IconButton label="Search" className="lg:hidden" onClick={() => setSearchOpen(true)}>
+                <Search className="h-[18px] w-[18px]" />
+              </IconButton>
+              <div id={TOPBAR_ACTIONS_ID} className="flex shrink-0 items-center" />
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!activeWorkspace}
+                    icon={<Plus className="h-3.5 w-3.5" />}
+                    aria-label="Create new"
+                  >
+                    <span className="max-sm:sr-only">New</span>
+                  </Button>
+                </MenuTrigger>
+                <MenuContent align="end" className="min-w-[200px]">
+                  <MenuItem
+                    icon={<FileText className="h-4 w-4" />}
+                    onSelect={() => {
+                      setNewDocTitle('');
+                      setNewDocType('doc');
+                    }}
+                  >
+                    New document
+                  </MenuItem>
+                  <MenuItem
+                    icon={<LayoutGrid className="h-4 w-4" />}
+                    onSelect={() => {
+                      setNewDocTitle('');
+                      setNewDocType('canvas');
+                    }}
+                  >
+                    New canvas
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+              <Menu>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="User menu"
+                    className="rounded-full transition-transform hover:scale-105 active:scale-95"
+                  >
+                    <Avatar name={user?.name ?? 'Account'} size="md" />
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="end" className="min-w-[240px]">
+                  <div className="px-2.5 pb-2 pt-1.5">
+                    <p className="truncate text-sm font-semibold">{user?.name ?? 'Account'}</p>
+                    <p className="truncate text-xs text-muted">{user?.email}</p>
+                  </div>
+                  <MenuSeparator />
+                  <MenuLabel>Appearance</MenuLabel>
+                  <div className="px-2.5 pb-2">
+                    <ThemeToggle className="w-full justify-between" />
+                  </div>
+                  <MenuSeparator />
+                  <MenuItem
+                    tone="danger"
+                    icon={<LogOut className="h-4 w-4" />}
+                    onSelect={() => void logout()}
+                  >
+                    Sign out
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </div>
+          </header>
+          <main className="relative min-h-0 flex-1 overflow-y-auto" id="main-content">
+            {children}
+          </main>
         </div>
-      </aside>
 
-      {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between border-b border-slate-200 px-6 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Link href="/" className="hover:text-slate-900 dark:hover:text-slate-100">
-              {activeWorkspace?.name ?? 'Workspace'}
-            </Link>
-            {pathname.startsWith('/d/') && <ChevronRight className="h-4 w-4" />}
-            {topBarExtra}
+        <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
+
+        <WorkspaceMembersModal
+          workspace={activeWorkspace}
+          open={membersOpen}
+          onOpenChange={setMembersOpen}
+        />
+
+        <TrashModal open={trashOpen} onOpenChange={setTrashOpen} />
+
+        <Modal
+          open={newDocType !== null}
+          onOpenChange={(open) => !open && setNewDocType(null)}
+          title={newDocType === 'canvas' ? 'New canvas' : 'New document'}
+          description={`Create it in ${activeWorkspace?.name ?? 'this workspace'}.`}
+        >
+          <form onSubmit={submitNewDoc} className="space-y-4">
+            <Input
+              autoFocus
+              maxLength={200}
+              value={newDocTitle}
+              onChange={(e) => setNewDocTitle(e.target.value)}
+              placeholder={newDocType === 'canvas' ? 'Untitled canvas' : 'Untitled document'}
+              aria-label="Title"
+            />
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setNewDocType(null)}>Cancel</Button>
+              <Button type="submit" variant="primary" loading={busy}>
+                Create
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
+        <Modal
+          open={newWsOpen}
+          onOpenChange={setNewWsOpen}
+          title="New workspace"
+          description="Workspaces group documents and members."
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = newWsName.trim();
+              if (!name) return;
+              void guarded(
+                () => createWorkspace(name),
+                () => {
+                  setNewWsOpen(false);
+                  setNewWsName('');
+                },
+              );
+            }}
+            className="space-y-4"
+          >
+            <Input
+              autoFocus
+              maxLength={100}
+              value={newWsName}
+              onChange={(e) => setNewWsName(e.target.value)}
+              placeholder="Engineering"
+              aria-label="Workspace name"
+            />
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setNewWsOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" loading={busy} disabled={!newWsName.trim()}>
+                Create
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
+        <Modal
+          open={deleteTarget !== null}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          title="Move to trash?"
+          description={`"${deleteTarget?.title ?? ''}" will be removed for everyone. You can undo this right after.`}
+        >
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              loading={busy}
+              onClick={() => {
+                const target = deleteTarget;
+                if (!target) return;
+                void guarded(
+                  () => deleteDocument(target),
+                  () => setDeleteTarget(null),
+                );
+              }}
+            >
+              Move to trash
+            </Button>
           </div>
+        </Modal>
 
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label="User menu"
-                className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                <UserIcon className="h-4 w-4 text-slate-500" />
-                <span className="max-w-[140px] truncate">{user?.name ?? 'Account'}</span>
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="end"
-                sideOffset={6}
-                className="z-40 min-w-[200px] rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-              >
-                <div className="border-b border-slate-100 px-2.5 py-2 text-xs dark:border-slate-800">
-                  <div className="font-medium text-slate-900 dark:text-slate-100">{user?.name}</div>
-                  <div className="truncate text-slate-500">{user?.email}</div>
-                </div>
-                <DropdownMenu.Item
-                  onSelect={() => void logout()}
-                  className="mt-1 flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-red-600 outline-none hover:bg-red-50 focus:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 dark:focus:bg-red-950/50"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>Sign out</span>
-                </DropdownMenu.Item>
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-        </header>
-
-        <main className="flex-1 overflow-y-auto">{children}</main>
+        <Modal
+          open={deleteWsTarget !== null}
+          onOpenChange={(open) => !open && setDeleteWsTarget(null)}
+          title="Delete workspace?"
+          description={`"${deleteWsTarget?.name ?? ''}" and all of its documents will be permanently deleted. This cannot be undone.`}
+        >
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setDeleteWsTarget(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              loading={busy}
+              onClick={() => {
+                const target = deleteWsTarget;
+                if (!target) return;
+                void guarded(
+                  () => deleteWorkspace(target),
+                  () => setDeleteWsTarget(null),
+                );
+              }}
+            >
+              Delete workspace
+            </Button>
+          </div>
+        </Modal>
       </div>
-
-      {/* Create Document Dialog */}
-      <Dialog.Root open={newDocDialogOpen} onOpenChange={setNewDocDialogOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <Dialog.Title className="text-lg font-semibold">New document</Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm text-slate-500">
-              Create a collaborative document in {activeWorkspace?.name}.
-            </Dialog.Description>
-            <form
-              className="mt-4 space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!activeWorkspace || !newDocTitle.trim()) return;
-                createDocMutation.mutate({
-                  workspaceId: activeWorkspace.id,
-                  title: newDocTitle.trim(),
-                  type: newDocType,
-                });
-              }}
-            >
-              <input
-                type="text"
-                autoFocus
-                placeholder="Untitled document"
-                value={newDocTitle}
-                onChange={(e) => setNewDocTitle(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewDocType('doc')}
-                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
-                    newDocType === 'doc'
-                      ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                      : 'border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Document
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewDocType('canvas')}
-                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
-                    newDocType === 'canvas'
-                      ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                      : 'border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  Canvas Board
-                </button>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                </Dialog.Close>
-                <button
-                  type="submit"
-                  disabled={createDocMutation.isPending || !newDocTitle.trim()}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
-                >
-                  Create
-                </button>
-              </div>
-            </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* Create Workspace Dialog */}
-      <Dialog.Root open={newWsDialogOpen} onOpenChange={setNewWsDialogOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <Dialog.Title className="text-lg font-semibold">New workspace</Dialog.Title>
-            <form
-              className="mt-4 space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newWsName.trim()) return;
-                createWorkspaceMutation.mutate(newWsName.trim());
-              }}
-            >
-              <input
-                type="text"
-                autoFocus
-                placeholder="Engineering Docs"
-                value={newWsName}
-                onChange={(e) => setNewWsName(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-              <div className="flex justify-end gap-2">
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                </Dialog.Close>
-                <button
-                  type="submit"
-                  disabled={createWorkspaceMutation.isPending || !newWsName.trim()}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
-                >
-                  Create
-                </button>
-              </div>
-            </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* Rename Document Dialog */}
-      <Dialog.Root open={Boolean(renameDoc)} onOpenChange={(open) => !open && setRenameDoc(null)}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <Dialog.Title className="text-lg font-semibold">Rename document</Dialog.Title>
-            <form
-              className="mt-4 space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!renameDoc || !renameTitle.trim()) return;
-                renameDocMutation.mutate({ id: renameDoc.id, title: renameTitle.trim() });
-              }}
-            >
-              <input
-                type="text"
-                autoFocus
-                value={renameTitle}
-                onChange={(e) => setRenameTitle(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-              <div className="flex justify-end gap-2">
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                </Dialog.Close>
-                <button
-                  type="submit"
-                  disabled={renameDocMutation.isPending || !renameTitle.trim()}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
-                >
-                  Save
-                </button>
-              </div>
-            </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
-    </div>
+    </ShellContext.Provider>
   );
 }

@@ -1,15 +1,6 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { Counter, Histogram, type Registry } from 'prom-client';
 import * as Y from 'yjs';
-import {
-  docSnapshots,
-  docUpdates,
-  docVersions,
-  documents,
-  refreshTokens,
-  shareLinks,
-  type Database,
-} from '@collabdocs/db';
+import type { Database } from '@collabdocs/db';
 import { extractPlainTextFromYDoc, type Logger } from '@collabdocs/shared';
 
 export interface CompactionMetrics {
@@ -59,18 +50,14 @@ export async function findCompactionCandidates(
   const rowThreshold = options.rowThreshold ?? 200;
   const maxAgeMs = options.maxAgeMs ?? 10 * 60 * 1000;
   const now = options.now ?? Date.now();
-  const cutoff = new Date(now - maxAgeMs).toISOString();
+  const cutoff = new Date(now - maxAgeMs);
 
-  const rows = await db
-    .select({ docId: docUpdates.docId })
-    .from(docUpdates)
-    .groupBy(docUpdates.docId)
-    .having(
-      or(
-        sql`count(*) > ${rowThreshold}`,
-        sql`min(${docUpdates.createdAt}) < ${cutoff}::timestamptz`,
-      ),
-    );
+  const rows = await db.$queryRaw<Array<{ docId: string }>>`
+    SELECT doc_id AS "docId"
+    FROM doc_updates
+    GROUP BY doc_id
+    HAVING count(*) > ${rowThreshold} OR min(created_at) < ${cutoff}
+  `;
 
   return rows.map((r) => r.docId);
 }
@@ -98,12 +85,11 @@ export async function compactDocument(
   const cooldownMs = options.autoVersionCooldownMs ?? 10 * 60 * 1000;
   const maxAutoVersions = options.maxAutoVersions ?? 50;
 
-  const result = await db.transaction(async (tx) => {
-    const lockRes = await tx.execute(
-      sql`SELECT pg_try_advisory_xact_lock(hashtext(${docId})) AS acquired`,
-    );
-    const lockRow = (lockRes as unknown as Array<{ acquired: boolean }>)[0];
-    if (!lockRow?.acquired) {
+  const result = await db.$transaction(async (tx) => {
+    const lockRes = await tx.$queryRaw<Array<{ acquired: boolean }>>`
+      SELECT pg_try_advisory_xact_lock(hashtext(${docId})) AS acquired
+    `;
+    if (!lockRes[0]?.acquired) {
       return {
         compacted: false,
         skippedLocked: true,
@@ -114,17 +100,16 @@ export async function compactDocument(
       };
     }
 
-    const [snapshotRow] = await tx
-      .select({ state: docSnapshots.state })
-      .from(docSnapshots)
-      .where(eq(docSnapshots.docId, docId))
-      .limit(1);
+    const snapshotRow = await tx.docSnapshot.findUnique({
+      where: { docId },
+      select: { state: true },
+    });
 
-    const updateRows = await tx
-      .select({ id: docUpdates.id, update: docUpdates.update })
-      .from(docUpdates)
-      .where(eq(docUpdates.docId, docId))
-      .orderBy(asc(docUpdates.id));
+    const updateRows = await tx.docUpdate.findMany({
+      where: { docId },
+      select: { id: true, update: true },
+      orderBy: { id: 'asc' },
+    });
 
     if (updateRows.length === 0) {
       return {
@@ -152,80 +137,77 @@ export async function compactDocument(
       const bytesAfter = mergedState.byteLength;
       const maxId = updateRows[updateRows.length - 1]!.id;
       const idsToDelete = updateRows.map((r) => r.id);
+      const mergedBuffer = Buffer.from(mergedState);
 
-      await tx
-        .insert(docSnapshots)
-        .values({
+      await tx.docSnapshot.upsert({
+        where: { docId },
+        create: {
           docId,
-          state: mergedState,
+          state: mergedBuffer,
           upToUpdateId: maxId,
-        })
-        .onConflictDoUpdate({
-          target: docSnapshots.docId,
-          set: {
-            state: mergedState,
-            upToUpdateId: maxId,
-            createdAt: new Date(),
-          },
-        });
+        },
+        update: {
+          state: mergedBuffer,
+          upToUpdateId: maxId,
+          createdAt: new Date(),
+        },
+      });
 
       // Delete ONLY the exact update row IDs that were read and merged.
-      await tx
-        .delete(docUpdates)
-        .where(and(eq(docUpdates.docId, docId), inArray(docUpdates.id, idsToDelete)));
+      await tx.docUpdate.deleteMany({
+        where: { docId, id: { in: idsToDelete } },
+      });
 
       // Create an auto-version if content changed and no recent auto-version exists.
       let autoVersionCreated = false;
-      const changed = !snapshotRow || Buffer.compare(snapshotRow.state, mergedState) !== 0;
+      const changed =
+        !snapshotRow || Buffer.compare(Buffer.from(snapshotRow.state), mergedBuffer) !== 0;
       if (changed) {
         const recentCutoff = new Date(Date.now() - cooldownMs);
-        const [recentCountRow] = await tx
-          .select({ total: count() })
-          .from(docVersions)
-          .where(
-            and(
-              eq(docVersions.docId, docId),
-              eq(docVersions.kind, 'auto'),
-              gte(docVersions.createdAt, recentCutoff),
-            ),
-          );
-
-        if (Number(recentCountRow?.total ?? 0) === 0) {
-          await tx.insert(docVersions).values({
+        const recentCount = await tx.docVersion.count({
+          where: {
             docId,
             kind: 'auto',
-            state: mergedState,
+            createdAt: { gte: recentCutoff },
+          },
+        });
+
+        if (recentCount === 0) {
+          await tx.docVersion.create({
+            data: {
+              docId,
+              kind: 'auto',
+              state: mergedBuffer,
+            },
           });
           autoVersionCreated = true;
 
           // Keep only the newest N auto versions per document.
-          const staleVersions = await tx
-            .select({ id: docVersions.id })
-            .from(docVersions)
-            .where(and(eq(docVersions.docId, docId), eq(docVersions.kind, 'auto')))
-            .orderBy(desc(docVersions.createdAt))
-            .offset(maxAutoVersions);
+          const staleVersions = await tx.docVersion.findMany({
+            where: { docId, kind: 'auto' },
+            select: { id: true },
+            orderBy: { createdAt: 'desc' },
+            skip: maxAutoVersions,
+          });
 
           if (staleVersions.length > 0) {
-            await tx.delete(docVersions).where(
-              inArray(
-                docVersions.id,
-                staleVersions.map((v) => v.id),
-              ),
-            );
+            await tx.docVersion.deleteMany({
+              where: {
+                id: { in: staleVersions.map((v) => v.id) },
+              },
+            });
           }
         }
       }
 
       // Refresh plain_text and full-text search tsvector.
       const plainText = extractPlainTextFromYDoc(ydoc);
-      await tx
-        .update(documents)
-        .set({
-          plainText,
-          search: sql`to_tsvector('english', coalesce(${documents.title}, '') || ' ' || ${plainText})`,
-        })
-        .where(eq(documents.id, docId));
+      await tx.$executeRaw`
+        UPDATE documents
+        SET plain_text = ${plainText},
+            search = to_tsvector('english', coalesce(title, '') || ' ' || ${plainText})
+        WHERE id = ${docId}::uuid
+      `;
 
       return {
         compacted: true,
@@ -271,9 +253,15 @@ export async function runCompactionPass(
   const candidates = await findCompactionCandidates(db, options);
   let compacted = 0;
   for (const docId of candidates) {
-    const res = await compactDocument(db, docId, options);
-    if (res.compacted) {
-      compacted += 1;
+    // Isolate failures: one corrupt/oversized document must not block compaction of every
+    // document that sorts after it (and must not fail the whole pass on every future tick).
+    try {
+      const res = await compactDocument(db, docId, options);
+      if (res.compacted) {
+        compacted += 1;
+      }
+    } catch (err) {
+      options.logger?.error({ err, docId }, 'Failed to compact document; skipping');
     }
   }
   return { candidates: candidates.length, compacted };
@@ -281,20 +269,14 @@ export async function runCompactionPass(
 
 export async function cleanupExpiredTokensAndLinks(db: Database): Promise<void> {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  await db
-    .delete(refreshTokens)
-    .where(
-      or(
-        lt(refreshTokens.expiresAt, cutoff),
-        and(isNotNull(refreshTokens.revokedAt), lt(refreshTokens.revokedAt, cutoff)),
-      ),
-    );
-  await db
-    .delete(shareLinks)
-    .where(
-      or(
-        and(isNotNull(shareLinks.expiresAt), lt(shareLinks.expiresAt, cutoff)),
-        and(isNotNull(shareLinks.revokedAt), lt(shareLinks.revokedAt, cutoff)),
-      ),
-    );
+  await db.refreshToken.deleteMany({
+    where: {
+      OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }],
+    },
+  });
+  await db.shareLink.deleteMany({
+    where: {
+      OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }],
+    },
+  });
 }

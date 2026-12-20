@@ -2,117 +2,260 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  @apply bg-white text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+/*
+ * Design tokens. Colours are space-separated RGB triplets so Tailwind can apply alpha.
+ * Light is the primary theme: white surfaces, cool-gray structure, one violet accent.
+ */
+:root {
+  --bg: 247 247 250;
+  --surface: 255 255 255;
+  --subtle: 244 244 248;
+  --hover: 238 238 245;
+  --line: 232 232 240;
+  --line-strong: 212 212 226;
+  --fg: 24 24 38;
+  --muted: 105 106 128;
+  --faint: 150 151 170;
+  --canvas: 255 255 255;
+  --dot: 208 208 222;
+  --shadow: 22 22 50;
+  --brand: 112 89 240;
+  --brand-fg: 255 255 255;
+  --brand-soft: 242 240 255;
+  --brand-ink: 88 66 214;
+  --brand-line: 218 212 252;
+  --danger: 220 38 38;
+  --danger-soft: 254 238 238;
+  --success: 22 140 70;
+  --success-soft: 232 247 238;
+  --warn: 190 106 6;
+  --warn-soft: 254 244 225;
+  color-scheme: light;
 }
 
+.dark {
+  --bg: 14 14 19;
+  --surface: 23 23 31;
+  --subtle: 31 31 41;
+  --hover: 40 40 52;
+  --line: 44 44 58;
+  --line-strong: 64 64 82;
+  --fg: 240 240 248;
+  --muted: 152 154 174;
+  --faint: 108 109 128;
+  --canvas: 18 18 18;
+  --dot: 52 52 68;
+  --shadow: 0 0 0;
+  --brand: 156 139 255;
+  --brand-fg: 18 14 44;
+  --brand-soft: 38 34 72;
+  --brand-ink: 196 185 255;
+  --brand-line: 72 64 132;
+  --danger: 248 113 113;
+  --danger-soft: 62 26 30;
+  --success: 74 222 128;
+  --success-soft: 22 54 36;
+  --warn: 251 191 36;
+  --warn-soft: 58 44 16;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-bg font-sans text-fg antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  ::selection {
+    background: rgb(var(--brand) / 0.22);
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand/50 ring-offset-2 ring-offset-surface;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
+  }
+  button,
+  [role='button'] {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  /* Native range inputs, styled to match the properties panel. */
+  .range {
+    @apply h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-strong/60;
+    background-image: linear-gradient(rgb(var(--brand)), rgb(var(--brand)));
+    background-repeat: no-repeat;
+    background-size: var(--fill, 0%) 100%;
+  }
+  .range::-webkit-slider-thumb {
+    @apply h-4 w-4 appearance-none rounded-full border border-line-strong bg-surface shadow-lift transition-transform;
+  }
+  .range::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+  }
+  .range::-moz-range-thumb {
+    @apply h-4 w-4 rounded-full border border-line-strong bg-surface shadow-lift;
+  }
+  .range:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Canvas ---------- */
+.canvas-surface {
+  background-color: rgb(var(--canvas));
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.canvas-surface :focus-visible {
+  box-shadow: none;
+}
+.canvas-shape-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ---------- Editor ---------- */
 .collab-editor .tiptap {
-  @apply min-h-[320px] outline-none leading-relaxed;
+  @apply min-h-[320px] text-[1.0625rem] leading-[1.8] outline-none;
 }
-
+/* The caret already shows focus; the global ring would box the whole page. */
+.collab-editor .tiptap:focus-visible {
+  box-shadow: none;
+}
+.collab-editor .tiptap > * + * {
+  @apply mt-3;
+}
 .collab-editor .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  @apply pointer-events-none float-left h-0 text-slate-400;
+  @apply pointer-events-none float-left h-0 text-faint;
 }
-
 .collab-editor .tiptap h1 {
-  @apply mt-6 mb-3 text-2xl font-bold;
+  @apply mb-2 mt-9 text-[1.875rem] font-bold leading-tight tracking-tight;
 }
-
 .collab-editor .tiptap h2 {
-  @apply mt-5 mb-2 text-xl font-semibold;
+  @apply mb-2 mt-8 text-2xl font-semibold leading-snug tracking-tight;
 }
-
 .collab-editor .tiptap h3 {
-  @apply mt-4 mb-2 text-lg font-semibold;
+  @apply mb-1 mt-6 text-xl font-semibold;
 }
-
 .collab-editor .tiptap ul {
-  @apply my-2 list-disc pl-6;
+  @apply list-disc pl-6;
 }
-
 .collab-editor .tiptap ol {
-  @apply my-2 list-decimal pl-6;
+  @apply list-decimal pl-6;
 }
-
+.collab-editor .tiptap li > p {
+  @apply m-0;
+}
 .collab-editor .tiptap ul[data-type='taskList'] {
   @apply list-none pl-1;
 }
-
 .collab-editor .tiptap ul[data-type='taskList'] li {
-  @apply flex items-start gap-2 my-1;
+  @apply my-1 flex items-start gap-2;
 }
-
 .collab-editor .tiptap ul[data-type='taskList'] li > label {
-  @apply mt-1 select-none;
+  @apply mt-[0.45rem] select-none;
 }
-
+.collab-editor .tiptap ul[data-type='taskList'] input {
+  @apply h-4 w-4 cursor-pointer rounded accent-[rgb(var(--brand))];
+}
 .collab-editor .tiptap blockquote {
-  @apply my-3 border-l-4 border-slate-300 pl-4 italic text-slate-600 dark:border-slate-700 dark:text-slate-400;
+  @apply rounded-r-xl border-l-[3px] border-brand/50 bg-brand-soft/50 py-1 pl-4 pr-3 text-muted;
 }
-
 .collab-editor .tiptap pre {
-  @apply my-3 overflow-x-auto rounded-lg bg-slate-900 p-4 font-mono text-sm text-slate-100;
+  @apply overflow-x-auto rounded-2xl border border-line bg-subtle p-4 font-mono text-sm;
 }
-
 .collab-editor .tiptap code {
-  @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-sm dark:bg-slate-800;
+  @apply rounded-md bg-brand-soft px-1.5 py-0.5 font-mono text-[0.88em] text-brand-ink;
 }
-
 .collab-editor .tiptap pre code {
-  @apply bg-transparent p-0;
+  @apply bg-transparent p-0 text-fg;
 }
-
 .collab-editor .tiptap a {
-  @apply text-blue-600 underline dark:text-blue-400;
+  @apply font-medium text-brand-ink underline decoration-brand/40 underline-offset-[3px] transition-colors hover:decoration-brand;
 }
-
 .collab-editor .tiptap hr {
-  @apply my-6 border-slate-200 dark:border-slate-800;
+  @apply my-8 border-line;
 }
-
+.collab-editor .tiptap img {
+  @apply h-auto max-w-full rounded-2xl border border-line;
+}
 .collab-editor .tiptap .collab-callout {
-  @apply my-3 rounded-lg border-l-4 border-blue-500 bg-blue-50/70 px-4 py-3 text-slate-800 dark:border-blue-400 dark:bg-blue-950/40 dark:text-slate-200;
+  @apply rounded-2xl border border-brand/20 border-l-4 border-l-brand bg-brand-soft px-4 py-3;
 }
-
+.collab-editor .tiptap .collab-callout[data-tone='warn'] {
+  @apply border-warn/30 border-l-warn bg-warn-soft;
+}
+.collab-editor .tiptap .collab-callout[data-tone='success'] {
+  @apply border-success/30 border-l-success bg-success-soft;
+}
+.collab-editor .tiptap .collab-callout[data-tone='danger'] {
+  @apply border-danger/30 border-l-danger bg-danger-soft;
+}
 .collab-editor .tiptap table {
-  @apply my-4 w-full border-collapse table-fixed overflow-hidden rounded;
+  @apply w-full table-fixed border-collapse overflow-hidden rounded-xl;
 }
-
 .collab-editor .tiptap th,
 .collab-editor .tiptap td {
-  @apply border border-slate-300 px-3 py-1.5 text-left text-sm align-top dark:border-slate-700;
+  @apply border border-line px-3 py-2 text-left align-top text-sm;
 }
-
 .collab-editor .tiptap th {
-  @apply bg-slate-100 font-semibold dark:bg-slate-900;
+  @apply bg-subtle font-semibold;
 }
 
 .collaboration-carets__caret {
-  border-left: 2px solid #2563eb;
-  border-right: 2px solid #2563eb;
+  border-left: 2px solid currentColor;
   margin-left: -1px;
   margin-right: -1px;
   pointer-events: none;
   position: relative;
   word-break: normal;
 }
-
 .collaboration-carets__label {
-  border-radius: 4px 4px 4px 0;
+  border-radius: 6px 6px 6px 0;
   color: #fff;
   font-size: 11px;
   font-weight: 600;
   left: -1px;
   line-height: 1;
-  padding: 2px 5px;
+  padding: 3px 6px;
   position: absolute;
-  top: -1.4em;
+  top: -1.5em;
   user-select: none;
   white-space: nowrap;
 }
-
 .collab-comment-highlight {
-  background-color: rgba(251, 191, 36, 0.3);
-  border-bottom: 2px solid rgb(245, 158, 11);
+  background-color: rgb(var(--warn) / 0.22);
+  border-bottom: 2px solid rgb(var(--warn));
+  border-radius: 2px;
+}
+
+@media print {
+  aside,
+  header,
+  [role='toolbar'] {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+  }
 }

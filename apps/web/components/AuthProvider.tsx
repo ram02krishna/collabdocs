@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
 import { api, ApiClientError, type ApiUser } from '@/lib/api';
+import { loginUrl } from '@/lib/nav';
 
 interface AuthContextValue {
   user: ApiUser | null;
@@ -37,7 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isPublic && error instanceof ApiClientError && error.status === 401) {
-      router.replace('/login');
+      // Preserve where the user was heading so login can send them back (e.g. share links).
+      router.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
     }
   }, [error, isPublic, router]);
 
@@ -60,9 +62,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await api.logout();
-    queryClient.clear();
-    router.replace('/login');
+    try {
+      await api.logout();
+    } catch {
+      // Always complete local sign-out even if the API server is temporarily unreachable.
+    } finally {
+      queryClient.clear();
+      router.replace('/login');
+    }
   }, [queryClient, router]);
 
   const refetchUser = useCallback(async () => {

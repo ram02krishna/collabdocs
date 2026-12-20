@@ -40,9 +40,39 @@ export const canvasLamportTsSchema = z.object({
   clientId: z.string().min(1).max(128),
 });
 
+/**
+ * Every canvas field that may travel over the wire. `@collabdocs/crdt` owns the matching
+ * `CANVAS_FIELDS` list; a unit test in apps/web asserts the two never drift apart.
+ */
+export const CANVAS_OP_FIELDS = [
+  'kind',
+  'x',
+  'y',
+  'width',
+  'height',
+  'fill',
+  'text',
+  'zIndex',
+  'deleted',
+  'stroke',
+  'strokeWidth',
+  'strokeStyle',
+  'opacity',
+  'rotation',
+  'radius',
+  'fontSize',
+  'fontFamily',
+  'textAlign',
+  'color',
+  'points',
+  'src',
+  'locked',
+  'name',
+] as const;
+
 export const canvasOpSchema = z.object({
   shapeId: z.string().min(1).max(128),
-  field: z.enum(['kind', 'x', 'y', 'width', 'height', 'fill', 'text', 'zIndex', 'deleted']),
+  field: z.enum(CANVAS_OP_FIELDS),
   value: z.unknown(),
   ts: canvasLamportTsSchema,
 });

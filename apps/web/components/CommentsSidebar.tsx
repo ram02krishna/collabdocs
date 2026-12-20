@@ -9,6 +9,8 @@ import {
   captureSelectionAnchor,
   resolveCommentAnchorRange,
 } from '@/lib/collab/extensions/commentHighlight';
+import { Avatar, Button, IconButton } from './ui';
+import { cn, timeAgo } from '@/lib/cn';
 import { useToast } from './ToastProvider';
 
 interface CommentsSidebarProps {
@@ -39,7 +41,9 @@ export function CommentsSidebar({
   const { data: commentsData, isLoading } = useQuery({
     queryKey: ['comments', docId],
     queryFn: async () => (await api.listComments(docId)).comments,
-    refetchInterval: 5000,
+    // Updates are pushed over the WebSocket (comment_updated); this is only a slow safety net.
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {
@@ -111,26 +115,24 @@ export function CommentsSidebar({
     <aside
       aria-label="Comments"
       data-testid="comments-sidebar"
-      className="fixed inset-y-0 right-0 z-30 flex w-96 max-w-full flex-col border-l border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-950"
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-sm animate-slide-in-right flex-col bg-surface shadow-pop"
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
         <div className="flex items-center gap-2 font-semibold">
-          <MessageSquare className="h-4 w-4" />
-          <span>Comments ({threads.length})</span>
+          <MessageSquare className="h-4 w-4 text-brand-ink" />
+          <span>Comments</span>
+          <span className="rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-muted">
+            {threads.length}
+          </span>
         </div>
-        <button
-          type="button"
-          aria-label="Close comments"
-          onClick={() => onOpenChange(false)}
-          className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-        >
+        <IconButton label="Close comments" onClick={() => onOpenChange(false)}>
           <X className="h-4 w-4" />
-        </button>
+        </IconButton>
       </div>
 
       {canComment && (
         <form
-          className="space-y-2 border-b border-slate-200 p-3 dark:border-slate-800"
+          className="space-y-2 border-b border-line p-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (!body.trim()) return;
@@ -138,27 +140,39 @@ export function CommentsSidebar({
           }}
         >
           <textarea
-            rows={2}
-            placeholder="Select text in the editor and write a comment..."
+            rows={3}
+            placeholder="Select text in the document, then write a comment…"
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && body.trim()) {
+                e.preventDefault();
+                createMutation.mutate({ body: body.trim() });
+              }
+            }}
+            className="w-full resize-none rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm shadow-card placeholder:text-faint focus:border-brand focus:shadow-ring focus:outline-none"
           />
-          <div className="flex justify-end">
-            <button
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-muted">Ctrl + Enter to send</span>
+            <Button
               type="submit"
-              disabled={createMutation.isPending || !body.trim()}
-              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+              size="sm"
+              variant="primary"
+              loading={createMutation.isPending}
+              disabled={!body.trim()}
             >
-              Add comment
-            </button>
+              Comment
+            </Button>
           </div>
         </form>
       )}
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {isLoading ? (
-          <div className="h-20 animate-pulse rounded bg-slate-100 dark:bg-slate-900" />
+          <div className="space-y-3">
+            <div className="h-24 animate-pulse rounded-xl bg-subtle" />
+            <div className="h-24 animate-pulse rounded-xl bg-subtle" />
+          </div>
         ) : threads.length > 0 ? (
           threads.map(({ root, replies }) => {
             const liveRange =
@@ -169,73 +183,75 @@ export function CommentsSidebar({
               <div
                 key={root.id}
                 data-testid={`comment-thread-${root.id}`}
-                className={`rounded-lg border p-3 text-sm ${
-                  root.resolvedAt
-                    ? 'border-slate-200 bg-slate-50/70 opacity-70 dark:border-slate-800 dark:bg-slate-900/40'
-                    : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-                }`}
+                className={cn(
+                  'rounded-2xl border border-line p-3.5 text-sm transition',
+                  root.resolvedAt ? 'bg-subtle/60 opacity-70' : 'bg-surface shadow-card',
+                )}
               >
                 {anchorText && (
                   <button
                     type="button"
                     onClick={() => {
-                      if (editor && liveRange) {
+                      if (editor && liveRange)
                         editor.chain().focus().setTextSelection(liveRange).run();
-                      }
                     }}
                     data-testid="comment-anchor-text"
-                    className="mb-2 block w-full truncate border-l-2 border-amber-400 pl-2 text-left text-xs italic text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                    className="mb-2.5 block w-full truncate border-l-2 border-warn pl-2 text-left text-xs italic text-muted hover:text-fg"
                   >
                     &ldquo;{anchorText}&rdquo;
                   </button>
                 )}
 
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="font-medium">{root.authorName ?? 'Collaborator'}</span>
-                    <span className="ml-2 text-xs text-slate-400">
-                      {new Date(root.createdAt).toLocaleTimeString()}
-                    </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Avatar name={root.authorName ?? 'Collaborator'} size="sm" />
+                    <div className="min-w-0 leading-tight">
+                      <div className="truncate text-sm font-medium">
+                        {root.authorName ?? 'Collaborator'}
+                      </div>
+                      <time className="text-[11px] text-muted" dateTime={root.createdAt}>
+                        {timeAgo(root.createdAt)}
+                      </time>
+                    </div>
                   </div>
                   {canComment && (
                     <button
                       type="button"
                       aria-label={root.resolvedAt ? 'Reopen comment' : 'Resolve comment'}
                       onClick={() => resolveMutation.mutate(root.id)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-muted hover:bg-subtle hover:text-fg"
                     >
                       {root.resolvedAt ? (
                         <>
-                          <RotateCcw className="h-3 w-3" />
-                          Reopen
+                          <RotateCcw className="h-3 w-3" /> Reopen
                         </>
                       ) : (
                         <>
-                          <Check className="h-3 w-3" />
-                          Resolve
+                          <Check className="h-3 w-3" /> Resolve
                         </>
                       )}
                     </button>
                   )}
                 </div>
 
-                <p className="mt-1 whitespace-pre-wrap text-slate-800 dark:text-slate-200">
-                  {root.body}
-                </p>
+                <p className="mt-2 whitespace-pre-wrap break-words">{root.body}</p>
 
                 {replies.length > 0 && (
-                  <div className="mt-2.5 space-y-2 border-l-2 border-slate-200 pl-2.5 dark:border-slate-700">
+                  <div className="mt-3 space-y-2.5 border-l-2 border-line pl-3">
                     {replies.map((rep) => (
                       <div key={rep.id} className="text-xs">
-                        <span className="font-medium">{rep.authorName ?? 'Collaborator'}: </span>
-                        <span className="text-slate-700 dark:text-slate-300">{rep.body}</span>
+                        <span className="font-semibold">{rep.authorName ?? 'Collaborator'}</span>
+                        <span className="ml-1.5 text-muted">{timeAgo(rep.createdAt)}</span>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-fg/90">
+                          {rep.body}
+                        </p>
                       </div>
                     ))}
                   </div>
                 )}
 
                 {canComment && !root.resolvedAt && (
-                  <div className="mt-2">
+                  <div className="mt-3">
                     {replyTargetId === root.id ? (
                       <form
                         className="flex gap-1.5"
@@ -248,23 +264,25 @@ export function CommentsSidebar({
                         <input
                           type="text"
                           autoFocus
-                          placeholder="Reply..."
+                          placeholder="Write a reply…"
                           value={replyBody}
                           onChange={(e) => setReplyBody(e.target.value)}
-                          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          className="h-8 min-w-0 flex-1 rounded-[10px] border border-line-strong bg-surface px-2.5 text-xs focus:border-brand focus:shadow-ring focus:outline-none"
                         />
-                        <button
+                        <Button
                           type="submit"
-                          className="rounded bg-slate-900 px-2 py-1 text-xs text-white dark:bg-slate-100 dark:text-slate-900"
+                          size="sm"
+                          variant="primary"
+                          disabled={!replyBody.trim()}
                         >
                           Send
-                        </button>
+                        </Button>
                       </form>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setReplyTargetId(root.id)}
-                        className="text-xs text-slate-500 hover:underline"
+                        className="text-xs font-semibold text-brand-ink hover:underline"
                       >
                         Reply
                       </button>
@@ -275,7 +293,13 @@ export function CommentsSidebar({
             );
           })
         ) : (
-          <p className="py-8 text-center text-xs text-slate-500">No comments yet.</p>
+          <div className="flex flex-col items-center px-6 py-14 text-center">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-soft text-brand-ink">
+              <MessageSquare className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-medium">No comments yet</p>
+            <p className="mt-1 text-xs text-muted">Select some text and start a conversation.</p>
+          </div>
         )}
       </div>
     </aside>

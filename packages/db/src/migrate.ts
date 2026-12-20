@@ -1,24 +1,38 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { createLogger, loadConfig } from '@collabdocs/shared';
-import { createDb } from './client.js';
 
+const execFileAsync = promisify(execFile);
+const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_MIGRATIONS_DIR = path.resolve(__dirname, '../drizzle');
+const DEFAULT_SCHEMA_PATH = path.resolve(__dirname, '../prisma/schema.prisma');
 
 export async function runMigrations(
   databaseUrl: string,
-  migrationsFolder: string = DEFAULT_MIGRATIONS_DIR,
+  schemaPath: string = DEFAULT_SCHEMA_PATH,
 ): Promise<void> {
-  const client = createDb(databaseUrl, { max: 1 });
-  try {
-    await migrate(client.db, { migrationsFolder });
-  } finally {
-    await client.close();
-  }
+  const prismaCli = require.resolve('prisma/build/index.js');
+  const migrationsDir = path.join(path.dirname(schemaPath), 'migrations');
+  const hasMigrations =
+    fs.existsSync(migrationsDir) &&
+    fs.readdirSync(migrationsDir, { withFileTypes: true }).some((entry) => entry.isDirectory());
+
+  const args = hasMigrations
+    ? [prismaCli, 'migrate', 'deploy', '--schema', schemaPath]
+    : [prismaCli, 'db', 'push', '--skip-generate', '--schema', schemaPath];
+
+  await execFileAsync(process.execPath, args, {
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+    },
+  });
 }
 
 async function main(): Promise<void> {

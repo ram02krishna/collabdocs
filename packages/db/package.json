@@ -12,23 +12,25 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/ensure-client.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "tsc -p tsconfig.json --watch",
-    "generate": "drizzle-kit generate",
+    "generate": "prisma generate",
+    "postinstall": "prisma generate",
     "migrate": "tsx src/migrate.ts",
-    "seed": "tsx src/seed.ts"
+    "seed": "tsx src/seed.ts",
+    "studio": "prisma studio"
   },
   "dependencies": {
     "@collabdocs/shared": "workspace:*",
+    "@prisma/client": "^6.19.3",
     "argon2": "^0.41.1",
-    "drizzle-orm": "^0.40.0",
-    "postgres": "^3.4.5",
+    "prisma": "^6.19.3",
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.30.5",
     "tsx": "^4.19.3",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "3.2.7"
   }
 }

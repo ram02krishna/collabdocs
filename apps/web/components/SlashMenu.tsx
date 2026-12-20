@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { cn } from '@/lib/cn';
 import type { SlashCommandItem } from '@/lib/collab/slashCommands';
 
 interface SlashMenuProps {
@@ -9,14 +11,41 @@ interface SlashMenuProps {
   onSelect: (item: SlashCommandItem) => void;
 }
 
+const MARGIN = 8;
+
 export function SlashMenu({ items, selectedIndex, position, onSelect }: SlashMenuProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [placed, setPlaced] = useState(position);
+
+  // Keep the menu inside the viewport: shift left near the right edge, flip above near the bottom.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    const maxLeft = window.innerWidth - width - MARGIN;
+    const left = Math.max(MARGIN, Math.min(position.left, maxLeft));
+    const fitsBelow = position.top + height + MARGIN <= window.innerHeight;
+    // position.top is the caret bottom + 6px; flipping puts the menu above the caret line.
+    const top = fitsBelow ? position.top : Math.max(MARGIN, position.top - height - 32);
+    setPlaced({ top, left });
+  }, [position.top, position.left, items.length]);
+
+  useEffect(() => {
+    ref.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
+
+  const base = 'fixed z-50 animate-pop-in rounded-2xl bg-surface shadow-pop';
+
   if (items.length === 0) {
     return (
       <div
+        ref={ref}
         role="listbox"
         aria-label="Slash commands"
-        style={{ top: position.top, left: position.left }}
-        className="fixed z-40 w-64 rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-500 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+        style={{ top: placed.top, left: placed.left }}
+        className={cn(base, 'w-64 p-3 text-xs text-muted')}
       >
         No matching blocks
       </div>
@@ -25,10 +54,11 @@ export function SlashMenu({ items, selectedIndex, position, onSelect }: SlashMen
 
   return (
     <div
+      ref={ref}
       role="listbox"
       aria-label="Slash commands"
-      style={{ top: position.top, left: position.left }}
-      className="fixed z-40 max-h-72 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+      style={{ top: placed.top, left: placed.left }}
+      className={cn(base, 'max-h-72 w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-1.5')}
     >
       {items.map((item, idx) => {
         const active = idx === selectedIndex;
@@ -42,18 +72,13 @@ export function SlashMenu({ items, selectedIndex, position, onSelect }: SlashMen
               e.preventDefault();
               onSelect(item);
             }}
-            className={`flex w-full flex-col rounded-md px-2.5 py-1.5 text-left transition ${
-              active
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-            }`}
+            className={cn(
+              'flex w-full flex-col rounded-[10px] px-3 py-2 text-left transition',
+              active ? 'bg-brand-soft text-brand-ink' : 'hover:bg-subtle',
+            )}
           >
             <span className="text-sm font-medium">{item.label}</span>
-            <span
-              className={`text-xs ${
-                active ? 'text-slate-300 dark:text-slate-600' : 'text-slate-500'
-              }`}
-            >
+            <span className={cn('text-xs', active ? 'text-brand-ink/75' : 'text-muted')}>
               {item.description}
             </span>
           </button>

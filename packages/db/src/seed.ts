@@ -1,11 +1,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import argon2 from 'argon2';
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { createLogger, loadConfig } from '@collabdocs/shared';
 import { createDb } from './client.js';
-import { documents, users, workspaceMembers, workspaces } from './schema.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -34,37 +32,28 @@ export async function seedDatabase(databaseUrl: string): Promise<void> {
   try {
     for (const user of DEMO_USERS) {
       const passwordHash = await argon2.hash(user.password, { type: argon2.argon2id });
-      await db
-        .insert(users)
-        .values({
+      await db.user.createMany({
+        data: {
           id: user.id,
           email: user.email,
           name: user.name,
           passwordHash,
-        })
-        .onConflictDoNothing();
+        },
+        skipDuplicates: true,
+      });
     }
 
-    const [existingWorkspace] = await db
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(eq(workspaces.id, DEMO_WORKSPACE_ID))
-      .limit(1);
+    await db.workspace.createMany({
+      data: {
+        id: DEMO_WORKSPACE_ID,
+        name: 'Demo Workspace',
+        ownerId: DEMO_USERS[0].id,
+      },
+      skipDuplicates: true,
+    });
 
-    if (!existingWorkspace) {
-      await db
-        .insert(workspaces)
-        .values({
-          id: DEMO_WORKSPACE_ID,
-          name: 'Demo Workspace',
-          ownerId: DEMO_USERS[0].id,
-        })
-        .onConflictDoNothing();
-    }
-
-    await db
-      .insert(workspaceMembers)
-      .values([
+    await db.workspaceMember.createMany({
+      data: [
         {
           workspaceId: DEMO_WORKSPACE_ID,
           userId: DEMO_USERS[0].id,
@@ -75,20 +64,21 @@ export async function seedDatabase(databaseUrl: string): Promise<void> {
           userId: DEMO_USERS[1].id,
           role: 'editor',
         },
-      ])
-      .onConflictDoNothing();
+      ],
+      skipDuplicates: true,
+    });
 
-    await db
-      .insert(documents)
-      .values({
+    await db.document.createMany({
+      data: {
         id: DEMO_DOCUMENT_ID,
         workspaceId: DEMO_WORKSPACE_ID,
         title: 'Welcome to CollabDocs',
         type: 'doc',
         createdBy: DEMO_USERS[0].id,
         plainText: 'Welcome to CollabDocs! Start collaborating in real time.',
-      })
-      .onConflictDoNothing();
+      },
+      skipDuplicates: true,
+    });
   } finally {
     await client.close();
   }

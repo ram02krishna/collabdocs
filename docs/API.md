@@ -32,28 +32,28 @@ All state-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` r
 
 ## Documents
 
-| Method   | Path                      | Min Role          | Description                                           |
-| -------- | ------------------------- | ----------------- | ----------------------------------------------------- |
-| `GET`    | `/api/docs`               | Member            | List non-deleted documents (optional `?workspaceId=`) |
-| `POST`   | `/api/docs`               | Workspace Editor+ | Create a document in a workspace                      |
-| `GET`    | `/api/docs/:id`           | Viewer            | Fetch document metadata and caller's effective role   |
-| `PATCH`  | `/api/docs/:id`           | Editor            | Rename or re-parent a document                        |
-| `DELETE` | `/api/docs/:id`           | Owner             | Soft-delete a document and publish `doc_deleted`      |
-| `POST`   | `/api/docs/:id/restore`   | Owner             | Restore a soft-deleted document                       |
-| `POST`   | `/api/docs/:id/ws-ticket` | Viewer            | Mint a 60-second single-use WebSocket ticket JWT      |
+| Method   | Path                      | Min Role          | Description                                                                                                                   |
+| -------- | ------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/docs`               | Member            | List non-deleted documents (optional `?workspaceId=`; `?scope=shared` lists docs shared from workspaces you do not belong to) |
+| `POST`   | `/api/docs`               | Workspace Editor+ | Create a document in a workspace                                                                                              |
+| `GET`    | `/api/docs/:id`           | Viewer            | Fetch document metadata and caller's effective role                                                                           |
+| `PATCH`  | `/api/docs/:id`           | Editor            | Rename or re-parent a document (parent must be in the same workspace and not create a cycle)                                  |
+| `DELETE` | `/api/docs/:id`           | Owner             | Soft-delete a document and publish `doc_deleted`                                                                              |
+| `POST`   | `/api/docs/:id/restore`   | Owner             | Restore a soft-deleted document                                                                                               |
+| `POST`   | `/api/docs/:id/ws-ticket` | Viewer            | Mint a 60-second single-use WebSocket ticket JWT                                                                              |
 
 ## Document Permissions & Share Links
 
-| Method   | Path                                | Min Role      | Description                                            |
-| -------- | ----------------------------------- | ------------- | ------------------------------------------------------ |
-| `GET`    | `/api/docs/:id/permissions`         | Owner         | List per-document user permissions                     |
-| `POST`   | `/api/docs/:id/permissions`         | Owner         | Grant per-document role (by `userId` or `email`)       |
-| `PATCH`  | `/api/docs/:id/permissions/:userId` | Owner         | Update per-document role and emit `role_changed`       |
-| `DELETE` | `/api/docs/:id/permissions/:userId` | Owner         | Revoke per-document override and emit `access_revoked` |
-| `GET`    | `/api/docs/:id/share-links`         | Owner         | List active share links for a document                 |
-| `POST`   | `/api/docs/:id/share-links`         | Owner         | Create a share link (returns raw token once)           |
-| `DELETE` | `/api/docs/:id/share-links/:linkId` | Owner         | Revoke a share link                                    |
-| `POST`   | `/api/share-links/:token/redeem`    | Authenticated | Redeem a valid share link to gain `doc_permissions`    |
+| Method   | Path                                | Min Role      | Description                                                             |
+| -------- | ----------------------------------- | ------------- | ----------------------------------------------------------------------- |
+| `GET`    | `/api/docs/:id/permissions`         | Owner         | List per-document user permissions                                      |
+| `POST`   | `/api/docs/:id/permissions`         | Owner         | Grant per-document role (by `userId` or `email`)                        |
+| `PATCH`  | `/api/docs/:id/permissions/:userId` | Owner         | Update per-document role and emit `role_changed`                        |
+| `DELETE` | `/api/docs/:id/permissions/:userId` | Owner         | Revoke per-document override and emit `access_revoked`                  |
+| `GET`    | `/api/docs/:id/share-links`         | Owner         | List active share links for a document                                  |
+| `POST`   | `/api/docs/:id/share-links`         | Owner         | Create a share link, role viewer/commenter/editor only (raw token once) |
+| `DELETE` | `/api/docs/:id/share-links/:linkId` | Owner         | Revoke a share link                                                     |
+| `POST`   | `/api/share-links/:token/redeem`    | Authenticated | Redeem a valid share link to gain `doc_permissions`                     |
 
 ## Version History
 

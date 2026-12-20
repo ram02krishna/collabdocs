@@ -1,18 +1,11 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import * as Y from 'yjs';
 import { z } from 'zod';
 import {
+  Prisma,
   appendUpdate,
-  comments,
-  docPermissions,
-  docVersions,
-  documents,
   getEffectiveRole,
   loadDocState,
-  shareLinks,
-  users,
-  workspaceMembers,
   type Database,
 } from '@collabdocs/db';
 import {
@@ -86,7 +79,8 @@ const updatePermissionSchema = z.object({
 });
 
 const createShareLinkSchema = z.object({
-  role: roleSchema.default('viewer'),
+  // Anyone holding a link can redeem it, so links may never grant ownership.
+  role: roleSchema.exclude(['owner']).default('viewer'),
   expiresInHours: z
     .number()
     .int()
@@ -94,6 +88,17 @@ const createShareLinkSchema = z.object({
     .max(24 * 365)
     .optional(),
 });
+
+const docSelect = {
+  id: true,
+  workspaceId: true,
+  parentId: true,
+  title: true,
+  type: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.DocumentSelect;
 
 export interface DocumentsRouterDeps {
   db: Database;
@@ -112,15 +117,14 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
     docId: string,
     requiredRole: Role,
   ): Promise<{ role: Role; workspaceId: string }> {
-    const [doc] = await db
-      .select({
-        id: documents.id,
-        workspaceId: documents.workspaceId,
-        deletedAt: documents.deletedAt,
-      })
-      .from(documents)
-      .where(eq(documents.id, docId))
-      .limit(1);
+    const doc = await db.document.findUnique({
+      where: { id: docId },
+      select: {
+        id: true,
+        workspaceId: true,
+        deletedAt: true,
+      },
+    });
 
     if (!doc || doc.deletedAt !== null) {
       throw AppError.notFound('Document not found');
@@ -132,6 +136,43 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
     }
 
     return { role, workspaceId: doc.workspaceId };
+  }
+
+  /** A parent must live in the same workspace, be undeleted, and must not create a cycle. */
+  async function assertValidParent(
+    docId: string,
+    workspaceId: string,
+    parentId: string,
+  ): Promise<void> {
+    if (parentId === docId) {
+      throw AppError.badRequest('A document cannot be its own parent');
+    }
+
+    let cursor: string | null = parentId;
+    for (let depth = 0; cursor && depth < 100; depth += 1) {
+      const node: {
+        id: string;
+        workspaceId: string;
+        parentId: string | null;
+        deletedAt: Date | null;
+      } | null = await db.document.findUnique({
+        where: { id: cursor },
+        select: {
+          id: true,
+          workspaceId: true,
+          parentId: true,
+          deletedAt: true,
+        },
+      });
+
+      if (!node || node.deletedAt !== null || node.workspaceId !== workspaceId) {
+        throw AppError.badRequest('Parent document not found in this workspace');
+      }
+      if (node.parentId === docId) {
+        throw AppError.badRequest('Moving the document there would create a cycle');
+      }
+      cursor = node.parentId;
+    }
   }
 
   router.get(
@@ -147,77 +188,106 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         throw AppError.badRequest('Invalid workspaceId query parameter');
       }
 
-      const memberWorkspaces = await db
-        .select({ workspaceId: workspaceMembers.workspaceId, role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.userId, user.id));
+      const memberWorkspaces = await db.workspaceMember.findMany({
+        where: { userId: user.id },
+        select: { workspaceId: true, role: true },
+      });
 
       const wsRoleMap = new Map<string, Role>();
       for (const m of memberWorkspaces) {
-        wsRoleMap.set(m.workspaceId, m.role);
+        wsRoleMap.set(m.workspaceId, m.role as Role);
       }
 
-      const explicitPerms = await db
-        .select({ docId: docPermissions.docId, role: docPermissions.role })
-        .from(docPermissions)
-        .where(eq(docPermissions.userId, user.id));
+      const explicitPerms = await db.docPermission.findMany({
+        where: { userId: user.id },
+        select: { docId: true, role: true },
+      });
 
       const docRoleMap = new Map<string, Role>();
       for (const p of explicitPerms) {
-        docRoleMap.set(p.docId, p.role);
+        docRoleMap.set(p.docId, p.role as Role);
       }
 
-      const targetWorkspaceIds = workspaceIdQuery
-        ? [workspaceIdQuery.data]
-        : Array.from(wsRoleMap.keys());
+      const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
+      const sharedOnly = scope === 'shared';
+      const trashOnly = scope === 'trash';
 
       if (workspaceIdQuery && !wsRoleMap.has(workspaceIdQuery.data)) {
         throw AppError.forbidden('You are not a member of this workspace');
       }
 
+      if (trashOnly) {
+        const ownerWorkspaceIds = Array.from(wsRoleMap.entries())
+          .filter(([, r]) => r === 'owner')
+          .map(([wsId]) => wsId)
+          .filter((wsId) => !workspaceIdQuery || wsId === workspaceIdQuery.data);
+        const ownerDocIds = Array.from(docRoleMap.entries())
+          .filter(([, r]) => r === 'owner')
+          .map(([dId]) => dId);
+
+        const trashed =
+          ownerWorkspaceIds.length > 0 || ownerDocIds.length > 0
+            ? await db.document.findMany({
+                where: {
+                  deletedAt: { not: null },
+                  OR: [
+                    ...(ownerWorkspaceIds.length > 0
+                      ? [{ workspaceId: { in: ownerWorkspaceIds } }]
+                      : []),
+                    ...(ownerDocIds.length > 0 ? [{ id: { in: ownerDocIds } }] : []),
+                  ],
+                },
+                select: { ...docSelect, deletedAt: true },
+                orderBy: { deletedAt: 'desc' },
+              })
+            : [];
+
+        const results = trashed.map((doc) => ({
+          ...doc,
+          role: docRoleMap.get(doc.id) ?? wsRoleMap.get(doc.workspaceId) ?? 'owner',
+        }));
+        res.status(200).json({ documents: results });
+        return;
+      }
+
+      const targetWorkspaceIds = sharedOnly
+        ? []
+        : workspaceIdQuery
+          ? [workspaceIdQuery.data]
+          : Array.from(wsRoleMap.keys());
+
       const wsDocs =
         targetWorkspaceIds.length > 0
-          ? await db
-              .select({
-                id: documents.id,
-                workspaceId: documents.workspaceId,
-                parentId: documents.parentId,
-                title: documents.title,
-                type: documents.type,
-                createdBy: documents.createdBy,
-                createdAt: documents.createdAt,
-                updatedAt: documents.updatedAt,
-              })
-              .from(documents)
-              .where(
-                and(
-                  inArray(documents.workspaceId, targetWorkspaceIds),
-                  isNull(documents.deletedAt),
-                ),
-              )
-              .orderBy(desc(documents.updatedAt))
+          ? await db.document.findMany({
+              where: {
+                workspaceId: { in: targetWorkspaceIds },
+                deletedAt: null,
+              },
+              select: docSelect,
+              orderBy: { updatedAt: 'desc' },
+            })
           : [];
 
-      const sharedDocIds = workspaceIdQuery
-        ? []
-        : Array.from(docRoleMap.keys()).filter((id) => !wsDocs.some((d) => d.id === id));
+      // "Shared with me": explicit permissions on docs in workspaces the user does not belong to.
+      // Without a workspace filter, explicit grants inside member workspaces are already covered above.
+      const wantsShared = sharedOnly || !workspaceIdQuery;
+      const listedIds = new Set(wsDocs.map((d) => d.id));
+      const sharedCandidateIds = wantsShared
+        ? Array.from(docRoleMap.keys()).filter((id) => !listedIds.has(id))
+        : [];
 
       const sharedDocs =
-        sharedDocIds.length > 0
-          ? await db
-              .select({
-                id: documents.id,
-                workspaceId: documents.workspaceId,
-                parentId: documents.parentId,
-                title: documents.title,
-                type: documents.type,
-                createdBy: documents.createdBy,
-                createdAt: documents.createdAt,
-                updatedAt: documents.updatedAt,
+        sharedCandidateIds.length > 0
+          ? (
+              await db.document.findMany({
+                where: {
+                  id: { in: sharedCandidateIds },
+                  deletedAt: null,
+                },
+                select: docSelect,
+                orderBy: { updatedAt: 'desc' },
               })
-              .from(documents)
-              .where(and(inArray(documents.id, sharedDocIds), isNull(documents.deletedAt)))
-              .orderBy(desc(documents.updatedAt))
+            ).filter((d) => !sharedOnly || !wsRoleMap.has(d.workspaceId))
           : [];
 
       const combined = [...wsDocs, ...sharedDocs].map((doc) => ({
@@ -236,41 +306,47 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const user = getAuthUser(req);
       const body = req.body as z.infer<typeof createDocSchema>;
 
-      const [membership] = await db
-        .select({ role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, body.workspaceId),
-            eq(workspaceMembers.userId, user.id),
-          ),
-        )
-        .limit(1);
+      const membership = await db.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: body.workspaceId, userId: user.id } },
+        select: { role: true },
+      });
 
-      if (!membership || !hasAtLeastRole(membership.role, 'editor')) {
+      if (!membership || !hasAtLeastRole(membership.role as Role, 'editor')) {
         throw AppError.forbidden('You must be a workspace editor or owner to create documents');
       }
 
-      const [doc] = await db
-        .insert(documents)
-        .values({
-          workspaceId: body.workspaceId,
-          parentId: body.parentId ?? null,
-          title: body.title,
-          type: body.type,
-          createdBy: user.id,
-          search: sql`to_tsvector('english', ${body.title})`,
-        })
-        .returning({
-          id: documents.id,
-          workspaceId: documents.workspaceId,
-          parentId: documents.parentId,
-          title: documents.title,
-          type: documents.type,
-          createdBy: documents.createdBy,
-          createdAt: documents.createdAt,
-          updatedAt: documents.updatedAt,
+      if (body.parentId) {
+        const parent = await db.document.findFirst({
+          where: {
+            id: body.parentId,
+            workspaceId: body.workspaceId,
+            deletedAt: null,
+          },
+          select: { id: true },
         });
+        if (!parent) {
+          throw AppError.badRequest('Parent document not found in this workspace');
+        }
+      }
+
+      const doc = await db.$transaction(async (tx) => {
+        const created = await tx.document.create({
+          data: {
+            workspaceId: body.workspaceId,
+            parentId: body.parentId ?? null,
+            title: body.title,
+            type: body.type,
+            createdBy: user.id,
+          },
+          select: docSelect,
+        });
+        await tx.$executeRaw`
+          UPDATE documents
+          SET search = to_tsvector('english', ${body.title})
+          WHERE id = ${created.id}::uuid
+        `;
+        return created;
+      });
 
       res.status(201).json({ document: doc, role: membership.role });
     }),
@@ -284,20 +360,10 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       const { role } = await requireDocRole(user.id, id, 'viewer');
 
-      const [doc] = await db
-        .select({
-          id: documents.id,
-          workspaceId: documents.workspaceId,
-          parentId: documents.parentId,
-          title: documents.title,
-          type: documents.type,
-          createdBy: documents.createdBy,
-          createdAt: documents.createdAt,
-          updatedAt: documents.updatedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, id))
-        .limit(1);
+      const doc = await db.document.findUnique({
+        where: { id },
+        select: docSelect,
+      });
 
       res.status(200).json({ document: doc, role });
     }),
@@ -312,31 +378,32 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       const body = req.body as z.infer<typeof updateDocSchema>;
 
-      await requireDocRole(user.id, id, 'editor');
+      const { workspaceId } = await requireDocRole(user.id, id, 'editor');
+      if (body.parentId) {
+        await assertValidParent(id, workspaceId, body.parentId);
+      }
 
-      const [updated] = await db
-        .update(documents)
-        .set({
-          ...(body.title !== undefined
-            ? {
-                title: body.title,
-                search: sql`to_tsvector('english', ${body.title} || ' ' || coalesce(${documents.plainText}, ''))`,
-              }
-            : {}),
-          ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(documents.id, id), isNull(documents.deletedAt)))
-        .returning({
-          id: documents.id,
-          workspaceId: documents.workspaceId,
-          parentId: documents.parentId,
-          title: documents.title,
-          type: documents.type,
-          createdBy: documents.createdBy,
-          createdAt: documents.createdAt,
-          updatedAt: documents.updatedAt,
+      const updated = await db.$transaction(async (tx) => {
+        const doc = await tx.document.update({
+          where: { id },
+          data: {
+            ...(body.title !== undefined ? { title: body.title } : {}),
+            ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
+            updatedAt: new Date(),
+          },
+          select: docSelect,
         });
+
+        if (body.title !== undefined) {
+          await tx.$executeRaw`
+            UPDATE documents
+            SET search = to_tsvector('english', ${body.title} || ' ' || coalesce(plain_text, ''))
+            WHERE id = ${id}::uuid
+          `;
+        }
+
+        return doc;
+      });
 
       res.status(200).json({ document: updated });
     }),
@@ -348,13 +415,40 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
     asyncHandler(async (req, res) => {
       const user = getAuthUser(req);
       const { id } = req.params as z.infer<typeof docIdParam>;
+      const permanent = req.query.permanent === 'true';
+
+      if (permanent) {
+        const doc = await db.document.findUnique({
+          where: { id },
+          select: { id: true, workspaceId: true },
+        });
+        if (!doc) {
+          throw AppError.notFound('Document not found');
+        }
+        const docPerm = await db.docPermission.findUnique({
+          where: { docId_userId: { docId: id, userId: user.id } },
+          select: { role: true },
+        });
+        const wsPerm = await db.workspaceMember.findUnique({
+          where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId: user.id } },
+          select: { role: true },
+        });
+        const effective = (docPerm?.role ?? wsPerm?.role ?? null) as Role | null;
+        if (!hasAtLeastRole(effective, 'owner')) {
+          throw AppError.forbidden('Only document owners can permanently delete documents');
+        }
+        await db.document.delete({ where: { id } });
+        await publishControlEvent(pubsub, { type: 'doc_deleted', docId: id });
+        res.status(204).send();
+        return;
+      }
 
       await requireDocRole(user.id, id, 'owner');
 
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date(), updatedAt: new Date() })
-        .where(eq(documents.id, id));
+      await db.document.update({
+        where: { id },
+        data: { deletedAt: new Date(), updatedAt: new Date() },
+      });
 
       await publishControlEvent(pubsub, { type: 'doc_deleted', docId: id });
       res.status(204).send();
@@ -368,56 +462,39 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const user = getAuthUser(req);
       const { id } = req.params as z.infer<typeof docIdParam>;
 
-      const [doc] = await db
-        .select({
-          id: documents.id,
-          workspaceId: documents.workspaceId,
-          deletedAt: documents.deletedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, id))
-        .limit(1);
+      const doc = await db.document.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          workspaceId: true,
+          deletedAt: true,
+        },
+      });
 
       if (!doc) {
         throw AppError.notFound('Document not found');
       }
 
-      const [docPerm] = await db
-        .select({ role: docPermissions.role })
-        .from(docPermissions)
-        .where(and(eq(docPermissions.docId, id), eq(docPermissions.userId, user.id)))
-        .limit(1);
+      const docPerm = await db.docPermission.findUnique({
+        where: { docId_userId: { docId: id, userId: user.id } },
+        select: { role: true },
+      });
 
-      const [wsPerm] = await db
-        .select({ role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, doc.workspaceId),
-            eq(workspaceMembers.userId, user.id),
-          ),
-        )
-        .limit(1);
+      const wsPerm = await db.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId: user.id } },
+        select: { role: true },
+      });
 
-      const effective = docPerm?.role ?? wsPerm?.role ?? null;
+      const effective = (docPerm?.role ?? wsPerm?.role ?? null) as Role | null;
       if (!hasAtLeastRole(effective, 'owner')) {
         throw AppError.forbidden('Only document owners can restore deleted documents');
       }
 
-      const [restored] = await db
-        .update(documents)
-        .set({ deletedAt: null, updatedAt: new Date() })
-        .where(eq(documents.id, id))
-        .returning({
-          id: documents.id,
-          workspaceId: documents.workspaceId,
-          parentId: documents.parentId,
-          title: documents.title,
-          type: documents.type,
-          createdBy: documents.createdBy,
-          createdAt: documents.createdAt,
-          updatedAt: documents.updatedAt,
-        });
+      const restored = await db.document.update({
+        where: { id },
+        data: { deletedAt: null, updatedAt: new Date() },
+        select: docSelect,
+      });
 
       res.status(200).json({ document: restored });
     }),
@@ -432,16 +509,19 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       await requireDocRole(user.id, id, 'owner');
 
-      const permissions = await db
-        .select({
-          userId: users.id,
-          email: users.email,
-          name: users.name,
-          role: docPermissions.role,
-        })
-        .from(docPermissions)
-        .innerJoin(users, eq(docPermissions.userId, users.id))
-        .where(eq(docPermissions.docId, id));
+      const rows = await db.docPermission.findMany({
+        where: { docId: id },
+        include: {
+          user: { select: { id: true, email: true, name: true } },
+        },
+      });
+
+      const permissions = rows.map((row) => ({
+        userId: row.user.id,
+        email: row.user.email,
+        name: row.user.name,
+        role: row.role,
+      }));
 
       res.status(200).json({ permissions });
     }),
@@ -458,23 +538,25 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       await requireDocRole(user.id, id, 'owner');
 
-      const [targetUser] = await db
-        .select({ id: users.id, email: users.email, name: users.name })
-        .from(users)
-        .where(body.userId ? eq(users.id, body.userId) : eq(users.email, body.email!))
-        .limit(1);
+      const targetUser = await db.user.findUnique({
+        where: body.userId ? { id: body.userId } : { email: body.email! },
+        select: { id: true, email: true, name: true },
+      });
 
       if (!targetUser) {
         throw AppError.notFound('Target user not found');
       }
+      if (targetUser.id === user.id) {
+        // An explicit grant overrides workspace roles, so changing your own would risk locking
+        // yourself out of the document.
+        throw AppError.badRequest('You cannot change your own access to this document');
+      }
 
-      await db
-        .insert(docPermissions)
-        .values({ docId: id, userId: targetUser.id, role: body.role })
-        .onConflictDoUpdate({
-          target: [docPermissions.docId, docPermissions.userId],
-          set: { role: body.role },
-        });
+      await db.docPermission.upsert({
+        where: { docId_userId: { docId: id, userId: targetUser.id } },
+        create: { docId: id, userId: targetUser.id, role: body.role },
+        update: { role: body.role },
+      });
 
       await publishControlEvent(pubsub, {
         type: 'role_changed',
@@ -504,23 +586,23 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const body = req.body as z.infer<typeof updatePermissionSchema>;
 
       await requireDocRole(user.id, id, 'owner');
+      if (userId === user.id) {
+        throw AppError.badRequest('You cannot change your own access to this document');
+      }
 
-      const [target] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1);
+      const target = await db.user.findUnique({
+        where: { id: userId },
+        select: { id: true },
+      });
       if (!target) {
         throw AppError.notFound('Target user not found');
       }
 
-      await db
-        .insert(docPermissions)
-        .values({ docId: id, userId, role: body.role })
-        .onConflictDoUpdate({
-          target: [docPermissions.docId, docPermissions.userId],
-          set: { role: body.role },
-        });
+      await db.docPermission.upsert({
+        where: { docId_userId: { docId: id, userId } },
+        create: { docId: id, userId, role: body.role },
+        update: { role: body.role },
+      });
 
       await publishControlEvent(pubsub, {
         type: 'role_changed',
@@ -541,10 +623,13 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id, userId } = req.params as z.infer<typeof docPermParam>;
 
       await requireDocRole(user.id, id, 'owner');
+      if (userId === user.id) {
+        throw AppError.badRequest('You cannot remove your own access to this document');
+      }
 
-      await db
-        .delete(docPermissions)
-        .where(and(eq(docPermissions.docId, id), eq(docPermissions.userId, userId)));
+      await db.docPermission.deleteMany({
+        where: { docId: id, userId },
+      });
 
       await publishControlEvent(pubsub, {
         type: 'access_revoked',
@@ -565,18 +650,18 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       await requireDocRole(user.id, id, 'owner');
 
-      const links = await db
-        .select({
-          id: shareLinks.id,
-          docId: shareLinks.docId,
-          role: shareLinks.role,
-          expiresAt: shareLinks.expiresAt,
-          revokedAt: shareLinks.revokedAt,
-          createdAt: shareLinks.createdAt,
-        })
-        .from(shareLinks)
-        .where(and(eq(shareLinks.docId, id), isNull(shareLinks.revokedAt)))
-        .orderBy(desc(shareLinks.createdAt));
+      const links = await db.shareLink.findMany({
+        where: { docId: id, revokedAt: null },
+        select: {
+          id: true,
+          docId: true,
+          role: true,
+          expiresAt: true,
+          revokedAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
 
       res.status(200).json({ shareLinks: links });
     }),
@@ -598,22 +683,22 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         ? new Date(Date.now() + body.expiresInHours * 3600 * 1000)
         : null;
 
-      const [link] = await db
-        .insert(shareLinks)
-        .values({
+      const link = await db.shareLink.create({
+        data: {
           docId: id,
           tokenHash: hashToken(rawToken),
           role: body.role,
           expiresAt,
-        })
-        .returning({
-          id: shareLinks.id,
-          docId: shareLinks.docId,
-          role: shareLinks.role,
-          expiresAt: shareLinks.expiresAt,
-          revokedAt: shareLinks.revokedAt,
-          createdAt: shareLinks.createdAt,
-        });
+        },
+        select: {
+          id: true,
+          docId: true,
+          role: true,
+          expiresAt: true,
+          revokedAt: true,
+          createdAt: true,
+        },
+      });
 
       res.status(201).json({ shareLink: link, token: rawToken });
     }),
@@ -628,13 +713,12 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       await requireDocRole(user.id, id, 'owner');
 
-      const [updated] = await db
-        .update(shareLinks)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(shareLinks.id, linkId), eq(shareLinks.docId, id)))
-        .returning({ id: shareLinks.id });
+      const updated = await db.shareLink.updateMany({
+        where: { id: linkId, docId: id },
+        data: { revokedAt: new Date() },
+      });
 
-      if (!updated) {
+      if (updated.count === 0) {
         throw AppError.notFound('Share link not found');
       }
 
@@ -670,19 +754,19 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       await requireDocRole(user.id, id, 'viewer');
 
-      const versions = await db
-        .select({
-          id: docVersions.id,
-          docId: docVersions.docId,
-          kind: docVersions.kind,
-          label: docVersions.label,
-          createdBy: docVersions.createdBy,
-          createdAt: docVersions.createdAt,
-        })
-        .from(docVersions)
-        .where(eq(docVersions.docId, id))
-        .orderBy(desc(docVersions.createdAt))
-        .limit(100);
+      const versions = await db.docVersion.findMany({
+        where: { docId: id },
+        select: {
+          id: true,
+          docId: true,
+          kind: true,
+          label: true,
+          createdBy: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
 
       res.status(200).json({ versions });
     }),
@@ -696,11 +780,9 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id, vid } = req.params as z.infer<typeof docVersionParam>;
       await requireDocRole(user.id, id, 'viewer');
 
-      const [version] = await db
-        .select()
-        .from(docVersions)
-        .where(and(eq(docVersions.id, vid), eq(docVersions.docId, id)))
-        .limit(1);
+      const version = await db.docVersion.findFirst({
+        where: { id: vid, docId: id },
+      });
 
       if (!version) {
         throw AppError.notFound('Version not found');
@@ -755,23 +837,23 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         ydoc.destroy();
       }
 
-      const [created] = await db
-        .insert(docVersions)
-        .values({
+      const created = await db.docVersion.create({
+        data: {
           docId: id,
           kind: 'manual',
           label: body.label,
-          state: encodedState,
+          state: Buffer.from(encodedState),
           createdBy: user.id,
-        })
-        .returning({
-          id: docVersions.id,
-          docId: docVersions.docId,
-          kind: docVersions.kind,
-          label: docVersions.label,
-          createdBy: docVersions.createdBy,
-          createdAt: docVersions.createdAt,
-        });
+        },
+        select: {
+          id: true,
+          docId: true,
+          kind: true,
+          label: true,
+          createdBy: true,
+          createdAt: true,
+        },
+      });
 
       res.status(201).json({ version: created });
     }),
@@ -785,11 +867,9 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id, vid } = req.params as z.infer<typeof docVersionParam>;
       await requireDocRole(user.id, id, 'editor');
 
-      const [version] = await db
-        .select()
-        .from(docVersions)
-        .where(and(eq(docVersions.id, vid), eq(docVersions.docId, id)))
-        .limit(1);
+      const version = await db.docVersion.findFirst({
+        where: { id: vid, docId: id },
+      });
 
       if (!version) {
         throw AppError.notFound('Version not found');
@@ -854,23 +934,28 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as z.infer<typeof docIdParam>;
       await requireDocRole(user.id, id, 'viewer');
 
-      const rows = await db
-        .select({
-          id: comments.id,
-          docId: comments.docId,
-          parentId: comments.parentId,
-          authorId: comments.authorId,
-          authorName: users.name,
-          authorEmail: users.email,
-          body: comments.body,
-          anchor: comments.anchor,
-          resolvedAt: comments.resolvedAt,
-          createdAt: comments.createdAt,
-        })
-        .from(comments)
-        .innerJoin(users, eq(comments.authorId, users.id))
-        .where(eq(comments.docId, id))
-        .orderBy(asc(comments.createdAt));
+      const commentRows = await db.comment.findMany({
+        where: { docId: id },
+        include: {
+          author: {
+            select: { name: true, email: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      const rows = commentRows.map((c) => ({
+        id: c.id,
+        docId: c.docId,
+        parentId: c.parentId,
+        authorId: c.authorId,
+        authorName: c.author.name,
+        authorEmail: c.author.email,
+        body: c.body,
+        anchor: c.anchor,
+        resolvedAt: c.resolvedAt,
+        createdAt: c.createdAt,
+      }));
 
       res.status(200).json({ comments: rows });
     }),
@@ -887,11 +972,10 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       await requireDocRole(user.id, id, 'commenter');
 
       if (body.parentId) {
-        const [parent] = await db
-          .select({ id: comments.id })
-          .from(comments)
-          .where(and(eq(comments.id, body.parentId), eq(comments.docId, id)))
-          .limit(1);
+        const parent = await db.comment.findFirst({
+          where: { id: body.parentId, docId: id },
+          select: { id: true },
+        });
         if (!parent) {
           throw AppError.notFound('Parent comment not found');
         }
@@ -905,16 +989,15 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
           }
         : null;
 
-      const [created] = await db
-        .insert(comments)
-        .values({
+      const created = await db.comment.create({
+        data: {
           docId: id,
           parentId: body.parentId ?? null,
           authorId: user.id,
           body: body.body,
-          anchor: anchorValue,
-        })
-        .returning();
+          anchor: anchorValue ? (anchorValue as Prisma.InputJsonValue) : Prisma.JsonNull,
+        },
+      });
 
       await publishControlEvent(pubsub, {
         type: 'comment_updated',
@@ -939,21 +1022,19 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id, cid } = req.params as z.infer<typeof docCommentParam>;
       await requireDocRole(user.id, id, 'commenter');
 
-      const [existing] = await db
-        .select({ id: comments.id, resolvedAt: comments.resolvedAt })
-        .from(comments)
-        .where(and(eq(comments.id, cid), eq(comments.docId, id)))
-        .limit(1);
+      const existing = await db.comment.findFirst({
+        where: { id: cid, docId: id },
+        select: { id: true, resolvedAt: true },
+      });
 
       if (!existing) {
         throw AppError.notFound('Comment not found');
       }
 
-      const [updated] = await db
-        .update(comments)
-        .set({ resolvedAt: existing.resolvedAt ? null : new Date() })
-        .where(eq(comments.id, cid))
-        .returning();
+      const updated = await db.comment.update({
+        where: { id: cid },
+        data: { resolvedAt: existing.resolvedAt ? null : new Date() },
+      });
 
       await publishControlEvent(pubsub, {
         type: 'comment_updated',

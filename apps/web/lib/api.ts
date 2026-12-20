@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { docTypeSchema, roleSchema } from '@collabdocs/shared';
+import { docTypeSchema, roleSchema, type Role } from '@collabdocs/shared';
 import { getWebEnv } from './env';
 
 export const userSchema = z.object({
@@ -61,6 +61,7 @@ export const docPermissionSchema = z.object({
   role: roleSchema,
 });
 export type ApiDocPermission = z.infer<typeof docPermissionSchema>;
+export type ApiWorkspaceMember = ApiDocPermission;
 
 export const shareLinkSchema = z.object({
   id: z.string().uuid(),
@@ -165,16 +166,28 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
   const fetchImpl = options.fetchImpl ?? fetch;
   const method = options.method ?? 'GET';
 
-  const makeRequest = () =>
-    fetchImpl(`${baseUrl}${path}`, {
-      method,
-      credentials: 'include',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-    });
+  const makeRequest = async () => {
+    try {
+      return await fetchImpl(`${baseUrl}${path}`, {
+        method,
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      });
+    } catch (err) {
+      if (err instanceof TypeError) {
+        throw new ApiClientError(
+          `Cannot reach API server at ${baseUrl}. Make sure the API server is running.`,
+          0,
+          'NETWORK_ERROR',
+        );
+      }
+      throw err;
+    }
+  };
 
   let res = await makeRequest();
 
@@ -254,10 +267,52 @@ export const api = {
       body: input,
       schema: workspaceResponseSchema,
     }),
+  deleteWorkspace: (id: string) =>
+    apiRequest(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      schema: voidSchema,
+    }),
+  listWorkspaceMembers: (workspaceId: string) =>
+    apiRequest(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+      schema: z.object({ members: z.array(docPermissionSchema) }),
+    }),
+  inviteWorkspaceMember: (workspaceId: string, input: { email: string; role: Role }) =>
+    apiRequest(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+      method: 'POST',
+      body: input,
+      schema: z.object({ member: docPermissionSchema }),
+    }),
+  updateWorkspaceMemberRole: (workspaceId: string, userId: string, role: Role) =>
+    apiRequest(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`,
+      {
+        method: 'PATCH',
+        body: { role },
+        schema: z.object({ userId: z.string().uuid(), role: roleSchema }),
+      },
+    ),
+  removeWorkspaceMember: (workspaceId: string, userId: string) =>
+    apiRequest(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`,
+      {
+        method: 'DELETE',
+        schema: voidSchema,
+      },
+    ),
 
   listDocuments: (workspaceId?: string) =>
     apiRequest(
       workspaceId ? `/api/docs?workspaceId=${encodeURIComponent(workspaceId)}` : '/api/docs',
+      { schema: documentsResponseSchema },
+    ),
+  /** Documents other people shared with me from workspaces I am not a member of. */
+  listSharedDocuments: () =>
+    apiRequest('/api/docs?scope=shared', { schema: documentsResponseSchema }),
+  listTrashedDocuments: (workspaceId?: string) =>
+    apiRequest(
+      workspaceId
+        ? `/api/docs?scope=trash&workspaceId=${encodeURIComponent(workspaceId)}`
+        : '/api/docs?scope=trash',
       { schema: documentsResponseSchema },
     ),
   createDocument: (input: {
@@ -283,6 +338,16 @@ export const api = {
     apiRequest(`/api/docs/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       schema: voidSchema,
+    }),
+  permanentDeleteDocument: (id: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}?permanent=true`, {
+      method: 'DELETE',
+      schema: voidSchema,
+    }),
+  restoreDocument: (id: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      schema: z.object({}).passthrough(),
     }),
   mintWsTicket: (id: string) =>
     apiRequest(`/api/docs/${encodeURIComponent(id)}/ws-ticket`, {
