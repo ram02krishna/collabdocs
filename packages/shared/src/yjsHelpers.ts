@@ -1,27 +1,41 @@
 import * as Y from 'yjs';
 
+/** Plain string content of a Y.XmlText, without the formatting tags `toString()` would add. */
+function xmlTextToPlain(node: Y.XmlText): string {
+  let out = '';
+  for (const op of node.toDelta() as Array<{ insert?: unknown }>) {
+    if (typeof op.insert === 'string') out += op.insert;
+  }
+  return out;
+}
+
+/**
+ * Walks a node and appends one line per block. Inline text of an element is
+ * gathered in document order; nested elements flush the pending inline text
+ * first so line order matches what the user sees.
+ */
 function collectXmlText(node: Y.XmlElement | Y.XmlText | Y.XmlFragment, lines: string[]): void {
   if (node instanceof Y.XmlText) {
-    const text = String(node.toString());
-    if (text.length > 0) {
-      lines.push(text);
-    }
+    const text = xmlTextToPlain(node);
+    if (text.length > 0) lines.push(text);
     return;
   }
 
-  const children = node.toArray();
-  const childLines: string[] = [];
-  for (const child of children) {
+  let inline = '';
+  const flush = (): void => {
+    if (inline.length > 0) lines.push(inline);
+    inline = '';
+  };
+
+  for (const child of node.toArray()) {
     if (child instanceof Y.XmlText) {
-      const text = String(child.toString());
-      if (text.length > 0) childLines.push(text);
+      inline += xmlTextToPlain(child);
     } else if (child instanceof Y.XmlElement) {
+      flush();
       collectXmlText(child, lines);
     }
   }
-  if (childLines.length > 0) {
-    lines.push(childLines.join(''));
-  }
+  flush();
 }
 
 /**

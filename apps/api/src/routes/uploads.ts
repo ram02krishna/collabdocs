@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { assets, getEffectiveRole, type Database } from '@collabdocs/db';
+import { getEffectiveRole, type Database } from '@collabdocs/db';
 import { AppError, hasAtLeastRole } from '@collabdocs/shared';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import type { ObjectStorage } from '../lib/s3.js';
@@ -60,19 +59,19 @@ export function createUploadsRouter(
       const objectKey = `docs/${body.docId}/${randomUUID()}.${ext}`;
       const uploadUrl = await storage.presignPut(objectKey, body.mime, body.sizeBytes);
 
-      const [asset] = await db
-        .insert(assets)
-        .values({
+      const asset = await db.asset.create({
+        data: {
           docId: body.docId,
           uploaderId: user.id,
           objectKey,
           mime: body.mime,
           sizeBytes: body.sizeBytes,
-        })
-        .returning({ id: assets.id });
+        },
+        select: { id: true },
+      });
 
       res.status(201).json({
-        assetId: asset?.id,
+        assetId: asset.id,
         objectKey,
         uploadUrl,
       });
@@ -94,11 +93,10 @@ export function createUploadsRouter(
         throw AppError.forbidden('Insufficient permissions to view document assets');
       }
 
-      const [asset] = await db
-        .select({ id: assets.id })
-        .from(assets)
-        .where(and(eq(assets.docId, docId), eq(assets.objectKey, key)))
-        .limit(1);
+      const asset = await db.asset.findFirst({
+        where: { docId, objectKey: key },
+        select: { id: true },
+      });
 
       if (!asset) {
         throw AppError.notFound('Asset not found');

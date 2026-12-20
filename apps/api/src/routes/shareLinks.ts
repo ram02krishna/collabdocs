@@ -1,14 +1,13 @@
-import { eq } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { getEffectiveRole, type Database } from '@collabdocs/db';
 import {
-  docPermissions,
-  documents,
-  getEffectiveRole,
-  shareLinks,
-  type Database,
-} from '@collabdocs/db';
-import { AppError, hasAtLeastRole, publishControlEvent, type PubSub } from '@collabdocs/shared';
+  AppError,
+  hasAtLeastRole,
+  publishControlEvent,
+  type PubSub,
+  type Role,
+} from '@collabdocs/shared';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { hashToken } from '../lib/tokens.js';
 import { getAuthUser } from '../middleware/auth.js';
@@ -32,17 +31,16 @@ export function createShareLinksRouter(
       const { token } = req.params as z.infer<typeof tokenParamSchema>;
       const tokenHash = hashToken(token);
 
-      const [link] = await db
-        .select({
-          id: shareLinks.id,
-          docId: shareLinks.docId,
-          role: shareLinks.role,
-          expiresAt: shareLinks.expiresAt,
-          revokedAt: shareLinks.revokedAt,
-        })
-        .from(shareLinks)
-        .where(eq(shareLinks.tokenHash, tokenHash))
-        .limit(1);
+      const link = await db.shareLink.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          docId: true,
+          role: true,
+          expiresAt: true,
+          revokedAt: true,
+        },
+      });
 
       if (!link || link.revokedAt !== null) {
         throw AppError.notFound('Share link is invalid or revoked');
@@ -52,38 +50,36 @@ export function createShareLinksRouter(
         throw AppError.badRequest('Share link has expired');
       }
 
-      const [doc] = await db
-        .select({ id: documents.id, deletedAt: documents.deletedAt })
-        .from(documents)
-        .where(eq(documents.id, link.docId))
-        .limit(1);
+      const doc = await db.document.findUnique({
+        where: { id: link.docId },
+        select: { id: true, deletedAt: true },
+      });
 
       if (!doc || doc.deletedAt !== null) {
         throw AppError.notFound('Document not found');
       }
 
+      const linkRole = link.role as Role;
       const existingRole = await getEffectiveRole(db, user.id, link.docId);
       const grantedRole =
-        existingRole && hasAtLeastRole(existingRole, link.role) ? existingRole : link.role;
+        existingRole && hasAtLeastRole(existingRole, linkRole) ? existingRole : linkRole;
 
-      if (!existingRole || !hasAtLeastRole(existingRole, link.role)) {
-        await db
-          .insert(docPermissions)
-          .values({
+      if (!existingRole || !hasAtLeastRole(existingRole, linkRole)) {
+        await db.docPermission.upsert({
+          where: { docId_userId: { docId: link.docId, userId: user.id } },
+          create: {
             docId: link.docId,
             userId: user.id,
-            role: link.role,
-          })
-          .onConflictDoUpdate({
-            target: [docPermissions.docId, docPermissions.userId],
-            set: { role: link.role },
-          });
+            role: linkRole,
+          },
+          update: { role: linkRole },
+        });
 
         await publishControlEvent(pubsub, {
           type: 'role_changed',
           docId: link.docId,
           userId: user.id,
-          role: link.role,
+          role: linkRole,
         });
       }
 

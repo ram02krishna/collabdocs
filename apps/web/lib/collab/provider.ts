@@ -1,6 +1,11 @@
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
-import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
@@ -312,9 +317,19 @@ export class CollabProvider {
     try {
       const res = await this.fetchTicket(this.docId);
       ticketUrl = res.url;
-    } catch {
+    } catch (err) {
       if (runId !== this.connectRunId || !this.shouldReconnect || this.destroyed) return;
       this.setStatus('offline');
+      // Missing/denied documents will not heal by retrying; stop instead of polling forever.
+      const status = (err as { status?: unknown } | null)?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        this.shouldReconnect = false;
+        this.emit('closed', {
+          code: status === 404 ? WS_CLOSE_CODE.NOT_FOUND : WS_CLOSE_CODE.FORBIDDEN,
+          reason: err instanceof Error ? err.message : 'Access denied',
+        });
+        return;
+      }
       this.scheduleReconnect();
       return;
     }
@@ -348,13 +363,26 @@ export class CollabProvider {
     ws.onmessage = (event) => {
       if (this.ws !== ws || this.destroyed) return;
       if (!(event.data instanceof ArrayBuffer)) return;
-      this.handleMessage(ws, new Uint8Array(event.data));
+      try {
+        this.handleMessage(ws, new Uint8Array(event.data));
+      } catch (err) {
+        // A single malformed frame must not break the connection handler.
+        // eslint-disable-next-line no-console -- only diagnostic for a dropped frame
+        console.warn('[collab] Ignoring malformed message', err);
+      }
     };
 
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.setStatus('offline');
+      // Remote presence is stale once disconnected; fresh states arrive after the next sync.
+      const remoteClients = Array.from(this.awareness.getStates().keys()).filter(
+        (id) => id !== this.doc.clientID,
+      );
+      if (remoteClients.length > 0) {
+        removeAwarenessStates(this.awareness, remoteClients, this);
+      }
       this.emit('closed', { code: event.code, reason: event.reason });
 
       if (event.code === WS_CLOSE_CODE.FORBIDDEN || event.code === WS_CLOSE_CODE.NOT_FOUND) {

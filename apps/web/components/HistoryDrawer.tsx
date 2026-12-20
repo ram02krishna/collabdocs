@@ -1,11 +1,12 @@
 'use client';
 
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { History, RotateCcw, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiClientError } from '@/lib/api';
+import { cn, timeAgo } from '@/lib/cn';
 import { useToast } from './ToastProvider';
+import { Button, IconButton, Modal } from './ui';
 
 interface HistoryDrawerProps {
   docId: string;
@@ -63,26 +64,21 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
       {open && (
         <aside
           aria-label="Version history"
-          className="fixed inset-y-0 right-0 z-30 flex w-96 max-w-full flex-col border-l border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-950"
+          className="fixed inset-y-0 right-0 z-40 flex w-full max-w-sm animate-slide-in-right flex-col bg-surface shadow-pop"
         >
-          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
             <div className="flex items-center gap-2 font-semibold">
-              <History className="h-4 w-4" />
-              <span>Version History</span>
+              <History className="h-4 w-4 text-brand-ink" />
+              <span>Version history</span>
             </div>
-            <button
-              type="button"
-              aria-label="Close history"
-              onClick={() => onOpenChange(false)}
-              className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
+            <IconButton label="Close history" onClick={() => onOpenChange(false)}>
               <X className="h-4 w-4" />
-            </button>
+            </IconButton>
           </div>
 
           {canEdit && (
             <form
-              className="flex gap-2 border-b border-slate-200 p-3 dark:border-slate-800"
+              className="flex gap-2 border-b border-line p-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!label.trim()) return;
@@ -91,29 +87,31 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
             >
               <input
                 type="text"
-                placeholder="Save named version..."
+                placeholder="Name this version…"
+                maxLength={120}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                className="h-9 min-w-0 flex-1 rounded-[10px] border border-line-strong bg-surface px-3 text-sm shadow-card placeholder:text-faint focus:border-brand focus:shadow-ring focus:outline-none"
               />
-              <button
+              <Button
                 type="submit"
-                disabled={createMutation.isPending || !label.trim()}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+                variant="primary"
+                loading={createMutation.isPending}
+                disabled={!label.trim()}
               >
                 Save
-              </button>
+              </Button>
             </form>
           )}
 
           <div className="flex-1 overflow-y-auto p-3">
             {isLoading ? (
               <div className="space-y-2">
-                <div className="h-12 animate-pulse rounded bg-slate-100 dark:bg-slate-900" />
-                <div className="h-12 animate-pulse rounded bg-slate-100 dark:bg-slate-900" />
+                <div className="h-14 animate-pulse rounded-xl bg-subtle" />
+                <div className="h-14 animate-pulse rounded-xl bg-subtle" />
               </div>
             ) : versionsData && versionsData.length > 0 ? (
-              <ul className="space-y-1.5">
+              <ul className="space-y-2">
                 {versionsData.map((v) => {
                   const active = selectedId === v.id;
                   return (
@@ -121,20 +119,32 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                       <button
                         type="button"
                         onClick={() => setSelectedId(v.id)}
-                        className={`w-full rounded-lg border p-2.5 text-left text-sm transition ${
+                        aria-pressed={active}
+                        className={cn(
+                          'w-full rounded-2xl border p-3.5 text-left text-sm transition-all',
                           active
-                            ? 'border-slate-900 bg-slate-50 dark:border-slate-200 dark:bg-slate-900'
-                            : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900/50'
-                        }`}
+                            ? 'border-brand bg-brand-soft shadow-card'
+                            : 'border-line bg-surface hover:border-brand-line hover:bg-subtle',
+                        )}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium">{v.label ?? 'Auto snapshot'}</span>
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          <span
+                            className={cn(
+                              'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                              v.kind === 'manual'
+                                ? 'bg-brand-soft text-brand-ink'
+                                : 'bg-subtle text-muted',
+                            )}
+                          >
                             {v.kind}
                           </span>
                         </div>
-                        <div className="mt-1 text-xs text-slate-500">
-                          {new Date(v.createdAt).toLocaleString()}
+                        <div
+                          className="mt-1 text-xs text-muted"
+                          title={new Date(v.createdAt).toLocaleString()}
+                        >
+                          {timeAgo(v.createdAt)}
                         </div>
                       </button>
                     </li>
@@ -142,70 +152,60 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                 })}
               </ul>
             ) : (
-              <p className="py-8 text-center text-xs text-slate-500">No saved versions yet.</p>
+              <div className="flex flex-col items-center px-6 py-14 text-center">
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-soft text-brand-ink">
+                  <History className="h-5 w-5" />
+                </div>
+                <p className="text-sm font-medium">No saved versions yet</p>
+                <p className="mt-1 text-xs text-muted">
+                  Name a version above to create a restore point.
+                </p>
+              </div>
             )}
           </div>
 
           {selectedId && (
-            <div className="border-t border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+            <div className="border-t border-line bg-subtle/60 p-3">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                   Read-only preview
                 </span>
                 {canEdit && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<RotateCcw className="h-3.5 w-3.5" />}
                     onClick={() => setConfirmRestoreId(selectedId)}
-                    className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
                     Restore
-                  </button>
+                  </Button>
                 )}
               </div>
-              <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded border border-slate-200 bg-white p-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                {previewLoading
-                  ? 'Loading preview...'
-                  : previewData?.plainText || '(Empty document)'}
+              <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed">
+                {previewLoading ? 'Loading preview…' : previewData?.plainText || '(Empty document)'}
               </div>
             </div>
           )}
         </aside>
       )}
 
-      <Dialog.Root
+      <Modal
         open={Boolean(confirmRestoreId)}
         onOpenChange={(isOpen) => !isOpen && setConfirmRestoreId(null)}
+        title="Restore this version?"
+        description="The current content is replaced by this snapshot as a new edit that every collaborator sees. Nothing is lost: you can restore again from history."
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <Dialog.Title className="text-base font-semibold">Restore version?</Dialog.Title>
-            <Dialog.Description className="mt-1.5 text-sm text-slate-500">
-              This replaces the current document content with the selected snapshot as a forward
-              edit visible to all collaborators.
-            </Dialog.Description>
-            <div className="mt-4 flex justify-end gap-2">
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-              </Dialog.Close>
-              <button
-                type="button"
-                disabled={restoreMutation.isPending}
-                onClick={() => confirmRestoreId && restoreMutation.mutate(confirmRestoreId)}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
-              >
-                {restoreMutation.isPending ? 'Restoring...' : 'Confirm restore'}
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => setConfirmRestoreId(null)}>Cancel</Button>
+          <Button
+            variant="primary"
+            loading={restoreMutation.isPending}
+            onClick={() => confirmRestoreId && restoreMutation.mutate(confirmRestoreId)}
+          >
+            Restore version
+          </Button>
+        </div>
+      </Modal>
     </>
   );
 }

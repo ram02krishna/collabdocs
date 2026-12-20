@@ -1,7 +1,5 @@
-import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm';
 import type { Role } from '@collabdocs/shared';
-import type { Database } from './client.js';
-import { docPermissions, docSnapshots, docUpdates, documents, workspaceMembers } from './schema.js';
+import { Prisma, type Database } from './client.js';
 
 export interface DocStateResult {
   snapshot: Uint8Array | null;
@@ -23,39 +21,30 @@ export async function getEffectiveRole(
   userId: string,
   docId: string,
 ): Promise<Role | null> {
-  const [doc] = await db
-    .select({
-      id: documents.id,
-      workspaceId: documents.workspaceId,
-      deletedAt: documents.deletedAt,
-    })
-    .from(documents)
-    .where(eq(documents.id, docId))
-    .limit(1);
+  const doc = await db.document.findUnique({
+    where: { id: docId },
+    select: { id: true, workspaceId: true, deletedAt: true },
+  });
 
   if (!doc || doc.deletedAt !== null) {
     return null;
   }
 
-  const [docPerm] = await db
-    .select({ role: docPermissions.role })
-    .from(docPermissions)
-    .where(and(eq(docPermissions.docId, docId), eq(docPermissions.userId, userId)))
-    .limit(1);
+  const docPerm = await db.docPermission.findUnique({
+    where: { docId_userId: { docId, userId } },
+    select: { role: true },
+  });
 
   if (docPerm) {
-    return docPerm.role;
+    return docPerm.role as Role;
   }
 
-  const [wsMember] = await db
-    .select({ role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .where(
-      and(eq(workspaceMembers.workspaceId, doc.workspaceId), eq(workspaceMembers.userId, userId)),
-    )
-    .limit(1);
+  const wsMember = await db.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId } },
+    select: { role: true },
+  });
 
-  return wsMember ? wsMember.role : null;
+  return wsMember ? (wsMember.role as Role) : null;
 }
 
 export async function appendUpdate(
@@ -64,18 +53,15 @@ export async function appendUpdate(
   bytes: Uint8Array,
   userId?: string,
 ): Promise<bigint> {
-  const [row] = await db
-    .insert(docUpdates)
-    .values({
+  const row = await db.docUpdate.create({
+    data: {
       docId,
-      update: bytes,
+      update: Buffer.from(bytes),
       originUser: userId ?? null,
-    })
-    .returning({ id: docUpdates.id });
+    },
+    select: { id: true },
+  });
 
-  if (!row) {
-    throw new Error(`Failed to append update for document ${docId}`);
-  }
   return row.id;
 }
 
@@ -84,36 +70,30 @@ export async function appendUpdate(
  * Runs in a single repeatable-read transaction so snapshot + updates represent a consistent cut.
  */
 export async function loadDocState(db: Database, docId: string): Promise<DocStateResult> {
-  return db.transaction(
+  return db.$transaction(
     async (tx) => {
-      const [snapshotRow] = await tx
-        .select({ state: docSnapshots.state })
-        .from(docSnapshots)
-        .where(eq(docSnapshots.docId, docId))
-        .limit(1);
+      const snapshotRow = await tx.docSnapshot.findUnique({
+        where: { docId },
+        select: { state: true },
+      });
 
-      const updateRows = await tx
-        .select({ update: docUpdates.update })
-        .from(docUpdates)
-        .where(eq(docUpdates.docId, docId))
-        .orderBy(asc(docUpdates.id));
+      const updateRows = await tx.docUpdate.findMany({
+        where: { docId },
+        select: { update: true },
+        orderBy: { id: 'asc' },
+      });
 
       return {
         snapshot: snapshotRow ? snapshotRow.state : null,
         updates: updateRows.map((row) => row.update),
       };
     },
-    { isolationLevel: 'repeatable read' },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
 }
 
 export async function countUpdates(db: Database, docId: string): Promise<number> {
-  const [row] = await db
-    .select({ total: count() })
-    .from(docUpdates)
-    .where(eq(docUpdates.docId, docId));
-
-  return Number(row?.total ?? 0);
+  return db.docUpdate.count({ where: { docId } });
 }
 
 /**
@@ -129,19 +109,21 @@ export async function deleteUpdatesByIds(
     return 0;
   }
 
-  const deleted = await db
-    .delete(docUpdates)
-    .where(and(eq(docUpdates.docId, docId), inArray(docUpdates.id, ids)))
-    .returning({ id: docUpdates.id });
+  const deleted = await db.docUpdate.deleteMany({
+    where: {
+      docId,
+      id: { in: ids },
+    },
+  });
 
-  return deleted.length;
+  return deleted.count;
 }
 
 export async function touchDocumentUpdatedAt(db: Database, docId: string): Promise<void> {
-  await db
-    .update(documents)
-    .set({ updatedAt: new Date() })
-    .where(and(eq(documents.id, docId), isNull(documents.deletedAt)));
+  await db.document.updateMany({
+    where: { id: docId, deletedAt: null },
+    data: { updatedAt: new Date() },
+  });
 }
 
 export class PostgresDocStore implements DocStore {

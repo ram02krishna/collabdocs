@@ -12,7 +12,21 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Download, Eye, History, MessageSquare, Share2, X } from 'lucide-react';
+import {
+  Cloud,
+  CloudOff,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  History,
+  Loader2,
+  MessageSquare,
+  Printer,
+  Share2,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
@@ -29,12 +43,16 @@ import { CollabProvider, colorForUserId, type CollabStatus } from '@/lib/collab/
 import { api, ApiClientError, type ApiComment } from '@/lib/api';
 import { isAllowedLinkUri } from '@/lib/collab/sanitize';
 import { filterSlashCommands, type SlashCommandItem } from '@/lib/collab/slashCommands';
+import { cn } from '@/lib/cn';
 import { CommentsSidebar } from './CommentsSidebar';
 import { EditorToolbar } from './EditorToolbar';
 import { HistoryDrawer } from './HistoryDrawer';
 import { ShareDialog } from './ShareDialog';
 import { SlashMenu } from './SlashMenu';
 import { useToast } from './ToastProvider';
+import { TopBarActionsPortal } from './TopBar';
+import { Avatar, Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from './ui';
+import { useWorkspace } from './WorkspaceProvider';
 
 interface OnlineUser {
   clientId: number;
@@ -62,29 +80,59 @@ interface CollaborativeEditorProps {
   };
 }
 
-export function CollaborativeEditor({ docId, title, role, user }: CollaborativeEditorProps) {
+/**
+ * Owns the provider's lifecycle. It is created in an effect (not during render) so React
+ * StrictMode's simulated unmount/remount cannot leave the editor bound to a destroyed provider.
+ */
+export function CollaborativeEditor(props: CollaborativeEditorProps) {
+  const { docId, user } = props;
+  const [provider, setProvider] = useState<CollabProvider | null>(null);
+
+  useEffect(() => {
+    const created = new CollabProvider({ docId, user: { id: user.id, name: user.name } });
+    setProvider(created);
+    return () => {
+      created.destroy();
+      setProvider((current) => (current === created ? null : current));
+    };
+  }, [docId, user.id, user.name]);
+
+  if (!provider) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 p-8" aria-busy="true">
+        <div className="h-9 w-2/3 animate-pulse rounded-lg bg-subtle" />
+        <div className="h-4 w-full animate-pulse rounded bg-subtle" />
+        <div className="h-4 w-5/6 animate-pulse rounded bg-subtle" />
+      </div>
+    );
+  }
+
+  return <EditorSession key={provider.doc.guid} provider={provider} {...props} />;
+}
+
+function EditorSession({
+  provider,
+  docId,
+  title,
+  role,
+  user,
+}: CollaborativeEditorProps & { provider: CollabProvider }) {
   const { notify } = useToast();
   const [effectiveRole, setEffectiveRole] = useState<Role>(role);
-  const canEdit = canEditRole(effectiveRole);
-  const canComment = canCommentRole(effectiveRole);
+  const [revokedReason, setRevokedReason] = useState<string | null>(null);
+  // A deleted/revoked document must not stay editable: edits could never sync.
+  const canEdit = canEditRole(effectiveRole) && revokedReason === null;
+  const canComment = canCommentRole(effectiveRole) && revokedReason === null;
 
   useEffect(() => {
     setEffectiveRole(role);
   }, [role]);
 
-  const provider = useMemo(
-    () =>
-      new CollabProvider({
-        docId,
-        user: { id: user.id, name: user.name },
-      }),
-    [docId, user.id, user.name],
-  );
-
   const [status, setStatus] = useState<CollabStatus>(provider.status);
   const [localSaved, setLocalSaved] = useState<boolean>(provider.localSaved);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [followingClientId, setFollowingClientId] = useState<number | null>(null);
+  const onlineSignatureRef = useRef('');
   const followingClientIdRef = useRef<number | null>(null);
   followingClientIdRef.current = followingClientId;
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -92,7 +140,6 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
   const [commentRefreshSignal, setCommentRefreshSignal] = useState(0);
   const commentsRef = useRef<ApiComment[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
-  const [revokedReason, setRevokedReason] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [slashState, setSlashState] = useState<SlashMenuState>({
@@ -128,7 +175,12 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
           });
         }
       }
-      setOnlineUsers(users);
+      // Awareness fires on every remote cursor move; only re-render when the roster changed.
+      const signature = users.map((u) => `${u.clientId}:${u.id}:${u.name}:${u.color}`).join('|');
+      if (signature !== onlineSignatureRef.current) {
+        onlineSignatureRef.current = signature;
+        setOnlineUsers(users);
+      }
 
       const activeFollowId = followingClientIdRef.current;
       if (activeFollowId !== null) {
@@ -177,7 +229,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
       unsubAwareness();
       unsubControl();
       unsubClosed();
-      provider.destroy();
+      provider.disconnect();
     };
   }, [provider, notify, user.id]);
 
@@ -475,55 +527,100 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
     }
   }, [editor, canEdit]);
 
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-6 py-2 text-xs text-slate-500 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          <span
-            data-testid="sync-status"
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium ${
-              status === 'synced'
-                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                : status === 'connecting'
-                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                status === 'synced'
-                  ? 'bg-emerald-500'
-                  : status === 'connecting'
-                    ? 'bg-amber-500'
-                    : 'bg-slate-400'
-              }`}
-            />
-            {status === 'synced' ? 'Synced' : status === 'connecting' ? 'Connecting' : 'Offline'}
-          </span>
-          {localSaved && (
-            <span data-testid="saved-locally" className="text-slate-500 dark:text-slate-400">
-              Saved locally
-            </span>
-          )}
-          {followingClientId !== null && (
-            <button
-              type="button"
-              data-testid="following-pill"
-              onClick={() => setFollowingClientId(null)}
-              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300"
-            >
-              <Eye className="h-3 w-3" />
-              <span>
-                Following{' '}
-                {onlineUsers.find((u) => u.clientId === followingClientId)?.name ?? 'user'}
-              </span>
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+  // Stable identity: this runs inside CommentsSidebar's effect, and a new function on every render
+  // (e.g. each awareness update) would re-dispatch a ProseMirror transaction every time.
+  const handleCommentsLoaded = useCallback((list: ApiComment[]) => {
+    commentsRef.current = list;
+    const active = editorRef.current;
+    if (active && !active.isDestroyed) {
+      // Trigger ProseMirror decoration recalculation when comments arrive
+      active.view.dispatch(active.state.tr.setMeta('commentHighlightRefresh', true));
+    }
+  }, []);
 
-        <div className="flex items-center gap-3">
-          <div data-testid="online-users" className="flex items-center gap-1.5">
+  const copyMarkdown = useCallback(async () => {
+    const active = editorRef.current;
+    if (!active) return;
+    const md = proseMirrorJsonToMarkdown(active.getJSON() as unknown as ProseMirrorNodeJson, title);
+    try {
+      await navigator.clipboard.writeText(md);
+      notify('Copied Markdown to clipboard', 'success');
+    } catch {
+      notify('Could not access clipboard', 'error');
+    }
+  }, [notify, title]);
+
+  const exportMarkdown = useCallback(() => {
+    const active = editorRef.current;
+    if (!active) return;
+    const md = proseMirrorJsonToMarkdown(active.getJSON() as unknown as ProseMirrorNodeJson, title);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = sanitizeMarkdownFilename(title);
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Exported Markdown', 'success');
+  }, [notify, title]);
+
+  const statusMeta =
+    status === 'synced'
+      ? { label: 'Synced', Icon: Cloud, tone: 'bg-success-soft text-success' }
+      : status === 'connecting'
+        ? { label: 'Connecting', Icon: Loader2, tone: 'bg-warn-soft text-warn' }
+        : { label: 'Offline', Icon: CloudOff, tone: 'bg-subtle text-muted' };
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <TopBarActionsPortal>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs">
+            <span
+              data-testid="sync-status"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-semibold',
+                statusMeta.tone,
+              )}
+            >
+              <statusMeta.Icon
+                className={cn('h-3.5 w-3.5 shrink-0', status === 'connecting' && 'animate-spin')}
+                aria-hidden
+              />
+              <span className="max-2xl:sr-only">{statusMeta.label}</span>
+            </span>
+            {localSaved && (
+              <span
+                data-testid="saved-locally"
+                className="hidden whitespace-nowrap text-muted 2xl:inline"
+              >
+                Saved locally
+              </span>
+            )}
+            {followingClientId !== null && (
+              <button
+                type="button"
+                data-testid="following-pill"
+                onClick={() => setFollowingClientId(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-1 font-semibold text-brand-ink hover:brightness-95"
+              >
+                <Eye className="h-3 w-3" />
+                <span className="max-sm:hidden">
+                  Following{' '}
+                  {onlineUsers.find((u) => u.clientId === followingClientId)?.name ?? 'user'}
+                </span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {!canEdit && revokedReason === null && (
+              <span className="hidden rounded-full bg-warn-soft px-2.5 py-1 font-semibold text-warn sm:inline">
+                View only
+                <span className="sr-only"> ({effectiveRole})</span>
+              </span>
+            )}
+          </div>
+
+          <div data-testid="online-users" className="flex items-center -space-x-1.5">
             {onlineUsers.map((u) => {
               const isSelf = u.clientId === provider.awareness.clientID;
               const isFollowing = followingClientId === u.clientId;
@@ -543,9 +640,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
                       Record<string, unknown> | undefined;
                     if (editor) {
                       const pos = resolveCollaboratorCursorPos(editor, state);
-                      if (pos !== null) {
-                        scrollEditorToPos(editor, pos);
-                      }
+                      if (pos !== null) scrollEditorToPos(editor, pos);
                     }
                   }}
                   title={
@@ -555,92 +650,78 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
                         ? `Stop following ${u.name}`
                         : `Click to follow ${u.name}`
                   }
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition ${
-                    isFollowing
-                      ? 'border-blue-500 bg-blue-50 text-blue-700 ring-2 ring-blue-400/40 dark:bg-blue-950/60 dark:text-blue-300'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-                  }`}
+                  aria-label={isSelf ? `${u.name} (you)` : `Follow ${u.name}`}
+                  className={cn(
+                    'rounded-full transition hover:z-10 hover:-translate-y-0.5 disabled:cursor-default disabled:hover:translate-y-0',
+                    isFollowing && 'z-10 ring-2 ring-brand',
+                  )}
                 >
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.color }} />
-                  <span className="max-w-[90px] truncate">{u.name}</span>
+                  <Avatar name={u.name} color={u.color} size="sm" />
                 </button>
               );
             })}
           </div>
 
-          {!canEdit && (
-            <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-              Read-only ({effectiveRole})
-            </span>
-          )}
-
-          {effectiveRole === 'owner' && (
-            <button
-              type="button"
-              onClick={() => setShareOpen(true)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          <div className="flex items-center gap-0.5">
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label="Export document">
+                  <Download className="h-4 w-4" />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem icon={<FileText className="h-4 w-4" />} onSelect={exportMarkdown}>
+                  Download Markdown
+                </MenuItem>
+                <MenuItem icon={<Copy className="h-4 w-4" />} onSelect={() => void copyMarkdown()}>
+                  Copy Markdown
+                </MenuItem>
+                <MenuItem icon={<Printer className="h-4 w-4" />} onSelect={() => window.print()}>
+                  Print / Save as PDF
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+            <IconButton
+              label="Comments"
+              active={commentsOpen}
+              onClick={() => {
+                setHistoryOpen(false);
+                setCommentsOpen((prev) => !prev);
+              }}
             >
-              <Share2 className="h-3.5 w-3.5" />
-              Share
-            </button>
+              <MessageSquare className="h-4 w-4" />
+            </IconButton>
+            <IconButton
+              label="History"
+              onClick={() => {
+                setCommentsOpen(false);
+                setHistoryOpen(true);
+              }}
+            >
+              <History className="h-4 w-4" />
+            </IconButton>
+          </div>
+          {effectiveRole === 'owner' && revokedReason === null && (
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Share2 className="h-3.5 w-3.5" />}
+              onClick={() => setShareOpen(true)}
+            >
+              <span className="max-sm:sr-only">Share</span>
+            </Button>
           )}
-
-          <button
-            type="button"
-            onClick={() => {
-              if (!editor) return;
-              const md = proseMirrorJsonToMarkdown(
-                editor.getJSON() as unknown as ProseMirrorNodeJson,
-                title,
-              );
-              const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = sanitizeMarkdownFilename(title);
-              a.click();
-              URL.revokeObjectURL(url);
-              notify('Exported Markdown', 'success');
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export MD
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setHistoryOpen(false);
-              setCommentsOpen((prev) => !prev);
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            Comments
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCommentsOpen(false);
-              setHistoryOpen(true);
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <History className="h-3.5 w-3.5" />
-            History
-          </button>
         </div>
-      </div>
+      </TopBarActionsPortal>
 
       {revokedReason && (
         <div
           role="alert"
           data-testid="revoked-banner"
-          className="border-b border-red-200 bg-red-50 px-6 py-2 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
+          className="mx-auto mt-3 flex items-center gap-2 rounded-2xl bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger shadow-card"
         >
-          {revokedReason}
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          {revokedReason} The document is now read-only.
         </div>
       )}
 
@@ -649,6 +730,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         readOnly={!canEdit}
         onUploadImageClick={() => fileInputRef.current?.click()}
       />
+
       <input
         ref={fileInputRef}
         type="file"
@@ -661,21 +743,33 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         }}
       />
       {uploadProgress !== null && (
-        <div className="border-b border-slate-200 bg-slate-50 px-6 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-          Uploading image... {uploadProgress}%
+        <div
+          className="mx-auto mt-3 w-full max-w-sm rounded-2xl bg-surface px-4 py-2.5 text-xs font-medium text-muted shadow-float"
+          role="status"
+        >
+          <div className="mb-1.5">Uploading image… {uploadProgress}%</div>
+          <div className="h-1 overflow-hidden rounded-full bg-line">
+            <div
+              className="h-full rounded-full bg-brand transition-all"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
         </div>
       )}
 
-      <div
-        className="mx-auto w-full max-w-3xl flex-1 px-6 py-8"
-        onMouseDown={() => {
-          if (followingClientId !== null) {
-            setFollowingClientId(null);
-          }
-        }}
-      >
-        <h1 className="mb-6 text-3xl font-bold tracking-tight">{title}</h1>
-        <EditorContent editor={editor} className="collab-editor min-h-[360px] focus:outline-none" />
+      <div className="flex-1 px-3 pb-20 pt-4 sm:px-6">
+        <div
+          className="mx-auto min-h-[70vh] w-full max-w-[820px] animate-fade-in rounded-3xl bg-surface px-6 py-10 shadow-card ring-1 ring-line sm:px-14 sm:py-14"
+          onMouseDown={() => {
+            if (followingClientId !== null) setFollowingClientId(null);
+          }}
+        >
+          <EditableTitle docId={docId} title={title} editable={canEdit} />
+          <EditorContent
+            editor={editor}
+            className="collab-editor min-h-[360px] focus:outline-none"
+          />
+        </div>
       </div>
 
       {slashState.open && editor && (
@@ -696,13 +790,7 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
         open={commentsOpen}
         onOpenChange={setCommentsOpen}
         refreshSignal={commentRefreshSignal}
-        onCommentsLoaded={(list) => {
-          commentsRef.current = list;
-          if (editor) {
-            // Trigger ProseMirror decoration recalculation when comments arrive
-            editor.view.dispatch(editor.state.tr.setMeta('commentHighlightRefresh', true));
-          }
-        }}
+        onCommentsLoaded={handleCommentsLoaded}
       />
       <HistoryDrawer
         docId={docId}
@@ -712,5 +800,61 @@ export function CollaborativeEditor({ docId, title, role, user }: CollaborativeE
       />
       <ShareDialog docId={docId} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
+  );
+}
+
+/** Click-to-rename document title (editors only); mirrors the sidebar rename action. */
+function EditableTitle({
+  docId,
+  title,
+  editable,
+}: {
+  docId: string;
+  title: string;
+  editable: boolean;
+}) {
+  const { renameDocument } = useWorkspace();
+  const [draft, setDraft] = useState(title);
+
+  useEffect(() => {
+    setDraft(title);
+  }, [title]);
+
+  async function commit() {
+    const next = draft.trim();
+    if (!next || next === title) {
+      setDraft(title);
+      return;
+    }
+    try {
+      await renameDocument(docId, next);
+    } catch {
+      setDraft(title);
+    }
+  }
+
+  if (!editable) {
+    return <h1 className="mb-6 break-words text-4xl font-bold tracking-tight">{title}</h1>;
+  }
+
+  return (
+    <input
+      value={draft}
+      maxLength={200}
+      aria-label="Document title"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void commit()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(title);
+          e.currentTarget.blur();
+        }
+      }}
+      className="-mx-2 mb-6 w-[calc(100%+1rem)] rounded-xl bg-transparent px-2 text-4xl font-bold tracking-tight placeholder:text-faint hover:bg-subtle/70 focus:bg-subtle/70 focus:outline-none"
+      placeholder="Untitled"
+    />
   );
 }

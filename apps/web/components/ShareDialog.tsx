@@ -1,12 +1,13 @@
 'use client';
 
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Link2, Share2, Trash2, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Link2, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { ROLES, type Role } from '@collabdocs/shared';
 import { api, ApiClientError } from '@/lib/api';
+import { useAuth } from './AuthProvider';
 import { useToast } from './ToastProvider';
+import { Avatar, Button, IconButton, Input, Modal, Select, type SelectOption } from './ui';
 
 interface ShareDialogProps {
   docId: string;
@@ -14,9 +15,59 @@ interface ShareDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const ROLE_META: Record<Role, { label: string; description: string }> = {
+  owner: { label: 'Owner', description: 'Full access and permissions' },
+  editor: { label: 'Editor', description: 'Can edit content' },
+  commenter: { label: 'Commenter', description: 'Can view and comment' },
+  viewer: { label: 'Viewer', description: 'Read-only access' },
+};
+
+const ROLE_OPTIONS: readonly SelectOption<Role>[] = ROLES.map((r) => ({
+  value: r,
+  ...ROLE_META[r],
+}));
+
+const LINK_ROLE_OPTIONS: readonly SelectOption<Role>[] = ROLES.filter((r) => r !== 'owner').map(
+  (r) => ({
+    value: r,
+    ...ROLE_META[r],
+  }),
+);
+
+const EXPIRY_OPTIONS: readonly SelectOption<string>[] = [
+  { value: '24', label: 'Expires in 24h' },
+  { value: '168', label: 'Expires in 7d' },
+  { value: '', label: 'No expiry' },
+];
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Clipboard API needs a secure context; fall back to a temporary textarea.
+    try {
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.setAttribute('readonly', '');
+      el.style.position = 'fixed';
+      el.style.opacity = '0';
+      document.body.appendChild(el);
+      el.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(el);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function ShareDialog({ docId, open, onOpenChange }: ShareDialogProps) {
   const { notify } = useToast();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [copied, setCopied] = useState(false);
 
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<Role>('editor');
@@ -101,208 +152,190 @@ export function ShareDialog({ docId, open, onOpenChange }: ShareDialogProps) {
     },
   });
 
+  async function copyLink(url: string) {
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      notify('Copied share link', 'success');
+    } else {
+      notify('Could not copy automatically. Select the link and copy it manually.', 'error');
+    }
+  }
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-              <Share2 className="h-4 w-4" />
-              Share document
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                aria-label="Close share dialog"
-                className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </Dialog.Close>
-          </div>
-
-          <Dialog.Description className="mt-1 text-xs text-slate-500">
-            Invite people by email or create a share link. Role changes take effect live.
-          </Dialog.Description>
-
-          {/* Invite by email */}
-          <form
-            className="mt-4 flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!email.trim()) return;
-              grantMutation.mutate({ email: email.trim(), role: inviteRole });
-            }}
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Share document"
+      description="Invite people by email or create a share link. Role changes take effect live."
+      className="max-w-xl"
+    >
+      <form
+        className="flex flex-col gap-2 sm:flex-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!email.trim()) return;
+          grantMutation.mutate({ email: email.trim(), role: inviteRole });
+        }}
+      >
+        <Input
+          type="email"
+          required
+          placeholder="colleague@example.com"
+          aria-label="Invite by email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="h-9"
+        />
+        <div className="flex gap-2">
+          <Select
+            label="Invite role"
+            value={inviteRole}
+            onChange={setInviteRole}
+            options={ROLE_OPTIONS}
+            className="min-w-[118px]"
+            menuClassName="min-w-[210px]"
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            icon={<UserPlus className="h-4 w-4" />}
+            loading={grantMutation.isPending}
+            disabled={!email.trim()}
           >
-            <input
-              type="email"
-              required
-              placeholder="colleague@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-            />
-            <select
-              aria-label="Invite role"
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as Role)}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm capitalize dark:border-slate-700 dark:bg-slate-950"
-            >
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              disabled={grantMutation.isPending || !email.trim()}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
-            >
-              <UserPlus className="h-4 w-4" />
-              Invite
-            </button>
-          </form>
+            Invite
+          </Button>
+        </div>
+      </form>
 
-          {/* Collaborator overrides */}
-          <div className="mt-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Document permissions
-            </h3>
-            {permsLoading ? (
-              <div className="mt-2 h-10 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-            ) : permissionsData && permissionsData.length > 0 ? (
-              <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
-                {permissionsData.map((p) => (
-                  <li key={p.userId} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{p.name}</div>
-                      <div className="truncate text-xs text-slate-500">{p.email}</div>
+      <div className="mt-6">
+        <h3 className="text-xs font-semibold text-muted">People with access</h3>
+        {permsLoading ? (
+          <div className="mt-2 h-12 animate-pulse rounded-xl bg-subtle" />
+        ) : permissionsData && permissionsData.length > 0 ? (
+          <ul className="mt-2 divide-y divide-line rounded-2xl border border-line bg-surface">
+            {permissionsData.map((p) => {
+              const isSelf = p.userId === user?.id;
+              return (
+                <li key={p.userId} className="flex items-center gap-3 px-3 py-2.5">
+                  <Avatar name={p.name} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">
+                      {p.name}{' '}
+                      {isSelf ? (
+                        <span className="text-xs font-normal text-muted">(you)</span>
+                      ) : null}
                     </div>
-                    <select
-                      aria-label={`Role for ${p.email}`}
-                      value={p.role}
-                      onChange={(e) =>
-                        updateMutation.mutate({ userId: p.userId, role: e.target.value as Role })
-                      }
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs capitalize dark:border-slate-700 dark:bg-slate-950"
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      aria-label={`Revoke ${p.email}`}
-                      onClick={() => revokeMutation.mutate(p.userId)}
-                      className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/60"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-xs text-slate-500">
-                No per-document overrides yet. Workspace members inherit their workspace role.
-              </p>
-            )}
-          </div>
-
-          {/* Share links */}
-          <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Share links
-            </h3>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Share link role"
-                value={linkRole}
-                onChange={(e) => setLinkRole(e.target.value as Role)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm capitalize dark:border-slate-700 dark:bg-slate-950"
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Share link expiry"
-                value={expiresInHours}
-                onChange={(e) => setExpiresInHours(e.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="24">Expires in 24h</option>
-                <option value="168">Expires in 7d</option>
-                <option value="">No expiry</option>
-              </select>
-              <button
-                type="button"
-                disabled={createLinkMutation.isPending}
-                onClick={() => createLinkMutation.mutate()}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                <Link2 className="h-4 w-4" />
-                Create link
-              </button>
-            </div>
-
-            {latestCreatedUrl && (
-              <div className="mt-3 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-2 text-xs dark:border-emerald-900 dark:bg-emerald-950/50">
-                <input
-                  readOnly
-                  value={latestCreatedUrl}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-emerald-900 focus:outline-none dark:text-emerald-200"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(latestCreatedUrl);
-                    notify('Copied share link', 'success');
-                  }}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-1 text-white hover:bg-emerald-800"
-                >
-                  <Copy className="h-3 w-3" />
-                  Copy
-                </button>
-              </div>
-            )}
-
-            {linksLoading ? (
-              <div className="mt-2 h-8 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-            ) : linksData && linksData.length > 0 ? (
-              <ul className="mt-3 space-y-1.5">
-                {linksData.map((link) => (
-                  <li
-                    key={link.id}
-                    className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-1.5 text-xs dark:border-slate-800"
+                    <div className="truncate text-xs text-muted">{p.email}</div>
+                  </div>
+                  <Select
+                    size="sm"
+                    label={`Role for ${p.email}`}
+                    value={p.role}
+                    disabled={isSelf}
+                    align="end"
+                    onChange={(role) => updateMutation.mutate({ userId: p.userId, role })}
+                    options={ROLE_OPTIONS}
+                    className="min-w-[106px]"
+                    menuClassName="min-w-[210px]"
+                  />
+                  <IconButton
+                    label={`Revoke ${p.email}`}
+                    disabled={isSelf}
+                    onClick={() => revokeMutation.mutate(p.userId)}
+                    className="hover:bg-danger-soft hover:text-danger"
                   >
-                    <div>
-                      <span className="font-medium capitalize">{link.role}</span> link
-                      <span className="ml-2 text-slate-500">
-                        {link.expiresAt
-                          ? `expires ${new Date(link.expiresAt).toLocaleDateString()}`
-                          : 'never expires'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => revokeLinkMutation.mutate(link.id)}
-                      className="text-red-600 hover:underline dark:text-red-400"
-                    >
-                      Revoke
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+                    <Trash2 className="h-4 w-4" />
+                  </IconButton>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="mt-2 rounded-2xl border border-dashed border-line-strong p-3 text-xs text-muted">
+            No per-document overrides yet. Workspace members inherit their workspace role.
+          </p>
+        )}
+      </div>
+
+      <div className="mt-6 border-t border-line pt-5">
+        <h3 className="text-xs font-semibold text-muted">Share links</h3>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Select
+            label="Share link role"
+            value={linkRole}
+            onChange={setLinkRole}
+            options={LINK_ROLE_OPTIONS}
+            className="min-w-[118px]"
+            menuClassName="min-w-[210px]"
+          />
+          <Select
+            label="Share link expiry"
+            value={expiresInHours}
+            onChange={setExpiresInHours}
+            options={EXPIRY_OPTIONS}
+            className="min-w-[140px]"
+          />
+          <Button
+            icon={<Link2 className="h-4 w-4" />}
+            loading={createLinkMutation.isPending}
+            onClick={() => createLinkMutation.mutate()}
+          >
+            Create link
+          </Button>
+        </div>
+
+        {latestCreatedUrl && (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-success-soft p-2 pl-3 text-xs animate-fade-in">
+            <input
+              readOnly
+              aria-label="New share link"
+              value={latestCreatedUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1 bg-transparent font-mono text-success focus:outline-none"
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              icon={copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              onClick={() => void copyLink(latestCreatedUrl)}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        )}
+
+        {linksLoading ? (
+          <div className="mt-3 h-9 animate-pulse rounded-lg bg-subtle" />
+        ) : linksData && linksData.length > 0 ? (
+          <ul className="mt-3 space-y-1.5">
+            {linksData.map((link) => (
+              <li
+                key={link.id}
+                className="flex items-center justify-between rounded-xl border border-line px-3 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-medium capitalize">{link.role}</span> link
+                  <span className="ml-2 text-muted">
+                    {link.expiresAt
+                      ? `expires ${new Date(link.expiresAt).toLocaleDateString()}`
+                      : 'never expires'}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => revokeLinkMutation.mutate(link.id)}
+                  className="h-7 px-2.5 text-xs text-danger hover:bg-danger-soft hover:text-danger"
+                >
+                  Revoke
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </Modal>
   );
 }

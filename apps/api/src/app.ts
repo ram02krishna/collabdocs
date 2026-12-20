@@ -44,10 +44,32 @@ export function createApp(deps: CreateAppDeps): Application {
   const app = express();
   app.set('trust proxy', 1);
 
+  const allowedOrigins = new Set([config.WEB_ORIGIN]);
+  if (config.NODE_ENV === 'development') {
+    try {
+      const parsed = new URL(config.WEB_ORIGIN);
+      if (parsed.hostname === 'localhost') {
+        parsed.hostname = '127.0.0.1';
+        allowedOrigins.add(parsed.origin);
+      } else if (parsed.hostname === '127.0.0.1') {
+        parsed.hostname = 'localhost';
+        allowedOrigins.add(parsed.origin);
+      }
+    } catch {
+      // ignore invalid URL; config schema already validates it
+    }
+  }
+
   app.use(helmet());
   app.use(
     cors({
-      origin: config.WEB_ORIGIN,
+      origin: (origin, cb) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          cb(null, true);
+        } else {
+          cb(null, false);
+        }
+      },
       credentials: true,
     }),
   );
@@ -125,7 +147,7 @@ export function createApp(deps: CreateAppDeps): Application {
       emailRateLimiter,
     }),
   );
-  app.use('/api/workspaces', createWorkspacesRouter(db, requireAuth));
+  app.use('/api/workspaces', createWorkspacesRouter(db, requireAuth, pubsub));
   app.use(
     '/api/docs',
     createDocumentsRouter({

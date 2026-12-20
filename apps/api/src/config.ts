@@ -13,6 +13,8 @@ export const apiConfigSchema = z.object({
   WS_TICKET_SECRET: z.string().min(16),
   REDIS_URL: z.string().optional(),
   GATEWAY_INTERNAL_URL: z.string().url().optional(),
+  /** Apply pending SQL migrations on startup (safe with multiple replicas). */
+  AUTO_MIGRATE: z.enum(['true', 'false']).default('true'),
   S3_ENDPOINT: z.string().url().default('http://localhost:9000'),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default('us-east-1'),

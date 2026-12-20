@@ -1,4 +1,4 @@
-import { createDb } from '@collabdocs/db';
+import { createDb, runMigrations } from '@collabdocs/db';
 import { MemoryPubSub, createLogger } from '@collabdocs/shared';
 import { RedisPubSub } from '@collabdocs/shared/redis';
 import { createApp } from './app.js';
@@ -10,6 +10,11 @@ async function main(): Promise<void> {
     service: 'api',
     level: config.LOG_LEVEL,
   });
+
+  if (config.AUTO_MIGRATE === 'true') {
+    logger.info('Applying database migrations');
+    await runMigrations(config.DATABASE_URL);
+  }
 
   const dbClient = createDb(config.DATABASE_URL);
   const redisPubSub = config.REDIS_URL

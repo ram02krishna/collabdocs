@@ -1,4 +1,5 @@
 export {
+  CANVAS_FIELDS,
   CanvasDoc,
   compareLamportTs,
   makeRegisterKey,
@@ -7,8 +8,13 @@ export {
   type CanvasLwwRegister,
   type CanvasOp,
   type CanvasRegisterMap,
+  type CanvasFontFamily,
   type CanvasShape,
+  type CanvasShapeInit,
   type CanvasShapeKind,
+  type CanvasShapePatch,
+  type CanvasStrokeStyle,
+  type CanvasTextAlign,
   type LamportTs,
 } from './canvasDoc.js';
 

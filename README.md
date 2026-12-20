@@ -15,7 +15,7 @@ CollabDocs is a final-year computer science project: a real-time collaborative b
 | Layer                              | Technologies                                                                                |
 | ---------------------------------- | ------------------------------------------------------------------------------------------- |
 | Frontend (`apps/web`)              | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, TipTap v3, Yjs, TanStack Query |
-| REST API (`apps/api`)              | Express, Zod validation, Drizzle ORM, Argon2id, `jose` JWTs                                 |
+| REST API (`apps/api`)              | Express, Zod validation, Prisma ORM, Argon2id, `jose` JWTs                                  |
 | WebSocket Gateway (`apps/gateway`) | `ws`, `y-protocols`, Redis PubSub, token-bucket rate limiting                               |
 | Background Worker (`apps/worker`)  | PostgreSQL snapshot compaction (`pg_try_advisory_xact_lock`), FTS indexing                  |
 | Shared Packages                    | `@collabdocs/shared`, `@collabdocs/db`, `@collabdocs/crdt`                                  |
@@ -32,7 +32,7 @@ collabdocs/
 │   └── worker/     # Periodic Yjs snapshot compaction & cleanup worker
 ├── packages/
 │   ├── crdt/       # Custom LWW-Element-Map & base-62 fractional indexing for canvas mode
-│   ├── db/         # Drizzle ORM schema, migrations, and seed script
+│   ├── db/         # Prisma ORM schema, migrations, and seed script
 │   └── shared/     # Shared types, validation schemas, logger, and Redis PubSub
 ├── infra/          # Docker Compose, Nginx, Prometheus, and Grafana configs
 └── docs/           # System architecture and API reference
@@ -48,10 +48,10 @@ collabdocs/
    ```bash
    docker compose -f infra/docker-compose.yml up -d postgres redis minio minio-init
    ```
-3. Install dependencies, apply migrations, and seed demo users (`alice@collabdocs.dev` / `bob@collabdocs.dev`, password `Password123!`):
+3. Install dependencies and seed demo users (`alice@collabdocs.dev` / `bob@collabdocs.dev`, password `Password123!`). The API applies pending migrations on startup (`AUTO_MIGRATE=true`, the default), so a separate migrate step is optional (`pnpm db:migrate` still works):
    ```bash
    pnpm install
-   pnpm db:migrate
+   pnpm db:migrate   # optional when AUTO_MIGRATE is enabled
    pnpm db:seed
    ```
 4. Build and run in development:
@@ -61,6 +61,24 @@ collabdocs/
    - Web app: `http://localhost:3000`
    - API server: `http://localhost:4000`
    - WebSocket gateway: `ws://localhost:4001/ws`
+
+## Running Everything with Docker
+
+The compose file now also builds and runs the web app (the `NEXT_PUBLIC_*` URLs are baked in at build time, override them via environment variables):
+
+```bash
+docker compose -f infra/docker-compose.yml up --build
+```
+
+Web: `http://localhost:3000` · API: `http://localhost:4000` · WebSocket via nginx: `ws://localhost:8080/ws`.
+
+## Testing
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test
+```
+
+Unit tests (Vitest) cover the CRDT (fractional index and canvas convergence), plain-text extraction, rate limiting, link sanitisation and redirect safety.
 
 ## Monitoring (Optional)
 

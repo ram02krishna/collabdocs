@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { Counter, Gauge } from 'prom-client';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -13,6 +14,14 @@ import { MemoryTicketStore, type TicketStore } from './ticketStore.js';
 export const MAX_WS_PAYLOAD_BYTES = 1024 * 1024; // 1 MB
 export const DEFAULT_MAX_BUFFERED_BYTES = 4 * 1024 * 1024; // 4 MB
 export const DEFAULT_SLOW_CONSUMER_MS = 10_000; // 10 s
+const MAX_INTERNAL_BODY_BYTES = 25 * 1024 * 1024;
+
+function secretsMatch(provided: string | string[] | undefined, expected: string): boolean {
+  if (typeof provided !== 'string') return false;
+  const a = createHash('sha256').update(provided).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
 export interface GatewayServerOptions {
   wsTicketSecret: string;
@@ -106,7 +115,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
     const restoreMatch = /^\/internal\/docs\/([0-9a-f-]+)\/restore$/i.exec(reqUrl.pathname);
     if (req.method === 'POST' && restoreMatch) {
-      if (req.headers['x-internal-secret'] !== wsTicketSecret) {
+      if (!secretsMatch(req.headers['x-internal-secret'], wsTicketSecret)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Forbidden' }));
         return;
@@ -115,14 +124,22 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       const docId = restoreMatch[1]!;
       const chunks: Buffer[] = [];
       let total = 0;
+      let tooLarge = false;
       req.on('data', (chunk: Buffer) => {
         total += chunk.length;
-        if (total <= 25 * 1024 * 1024) {
-          chunks.push(chunk);
+        if (total > MAX_INTERNAL_BODY_BYTES) {
+          tooLarge = true;
+          return;
         }
+        chunks.push(chunk);
       });
       req.on('end', () => {
         void (async () => {
+          if (tooLarge) {
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Payload too large' }));
+            return;
+          }
           try {
             const parsed = restoreBodySchema.safeParse(
               JSON.parse(Buffer.concat(chunks).toString('utf8')),
@@ -220,6 +237,11 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       };
       ws.on('message', onEarlyMessage);
       ws.once('close', onEarlyClose);
+      // Errors (e.g. oversized frames) can surface before the connection is fully set up.
+      const onEarlyError = (err: Error) => {
+        logger.warn({ err, docId }, 'WebSocket error during handshake');
+      };
+      ws.on('error', onEarlyError);
 
       void (async () => {
         if (!docId || !ticket) {
@@ -258,6 +280,21 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           return;
         }
 
+        // Reserve the slot before any await so concurrent connects from the same user are counted
+        // correctly, and release it exactly once on every exit path.
+        userConnectionCounts.set(verified.userId, currentUserConns + 1);
+        let slotReleased = false;
+        const releaseUserSlot = (): void => {
+          if (slotReleased) return;
+          slotReleased = true;
+          const remaining = (userConnectionCounts.get(verified.userId) ?? 1) - 1;
+          if (remaining <= 0) {
+            userConnectionCounts.delete(verified.userId);
+          } else {
+            userConnectionCounts.set(verified.userId, remaining);
+          }
+        };
+
         const conn: RoomConnection = {
           ws,
           userId: verified.userId,
@@ -270,15 +307,23 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
           highBufferSince: null,
         };
 
-        const room = await roomManager.addConnection(conn);
+        let room: Awaited<ReturnType<typeof roomManager.addConnection>>;
+        try {
+          room = await roomManager.addConnection(conn);
+        } catch (err) {
+          releaseUserSlot();
+          logger.error({ err, docId: conn.docId }, 'Failed to add WebSocket connection to room');
+          ws.close(WS_CLOSE_CODE.INTERNAL_ERROR, 'Failed to join document');
+          return;
+        }
         if (!room || closedEarly || ws.readyState !== ws.OPEN) {
           if (room) {
             roomManager.removeConnection(conn);
           }
+          releaseUserSlot();
           return;
         }
 
-        userConnectionCounts.set(conn.userId, currentUserConns + 1);
         allConnections.add(conn);
         metrics.wsConnectionsActive.set(allConnections.size);
 
@@ -363,12 +408,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
         ws.on('close', () => {
           allConnections.delete(conn);
           metrics.wsConnectionsActive.set(allConnections.size);
-          const remaining = (userConnectionCounts.get(conn.userId) ?? 1) - 1;
-          if (remaining <= 0) {
-            userConnectionCounts.delete(conn.userId);
-          } else {
-            userConnectionCounts.set(conn.userId, remaining);
-          }
+          releaseUserSlot();
           roomManager.removeConnection(conn);
         });
 
