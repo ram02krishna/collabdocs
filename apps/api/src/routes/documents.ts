@@ -188,20 +188,21 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         throw AppError.badRequest('Invalid workspaceId query parameter');
       }
 
-      const memberWorkspaces = await db.workspaceMember.findMany({
-        where: { userId: user.id },
-        select: { workspaceId: true, role: true },
-      });
+      const [memberWorkspaces, explicitPerms] = await Promise.all([
+        db.workspaceMember.findMany({
+          where: { userId: user.id },
+          select: { workspaceId: true, role: true },
+        }),
+        db.docPermission.findMany({
+          where: { userId: user.id },
+          select: { docId: true, role: true },
+        }),
+      ]);
 
       const wsRoleMap = new Map<string, Role>();
       for (const m of memberWorkspaces) {
         wsRoleMap.set(m.workspaceId, m.role as Role);
       }
-
-      const explicitPerms = await db.docPermission.findMany({
-        where: { userId: user.id },
-        select: { docId: true, role: true },
-      });
 
       const docRoleMap = new Map<string, Role>();
       for (const p of explicitPerms) {

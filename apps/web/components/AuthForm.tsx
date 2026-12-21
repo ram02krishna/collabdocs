@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiClientError } from '@/lib/api';
+import { formatTimer } from '@/lib/cn';
 import { safeNextPath } from '@/lib/nav';
 import { useAuth } from './AuthProvider';
 import { AuthLayout } from './AuthLayout';
@@ -12,12 +13,6 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { OtpInput } from './OtpInput';
 import { PasswordInput } from './PasswordInput';
 import { Button, Field, Input } from './ui';
-
-function formatTimer(totalSeconds: number): string {
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const { login, register, verifyRegisterOtp, loginWithGoogle } = useAuth();

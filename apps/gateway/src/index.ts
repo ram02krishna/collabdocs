@@ -41,7 +41,7 @@ async function main(): Promise<void> {
     batchWindowMs: config.GATEWAY_BATCH_WINDOW_MS,
   });
 
-  const port = await gateway.listen(config.GATEWAY_PORT);
+  const port = await gateway.listen(config.PORT ?? config.GATEWAY_PORT);
   logger.info(
     { port, durable: Boolean(dbClient), redis: Boolean(redisPubSub) },
     'Gateway server listening',

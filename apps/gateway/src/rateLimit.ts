@@ -45,6 +45,9 @@ export class MemoryUserRateLimiter implements UserRateLimiter {
   ) {}
 
   consume(userId: string): boolean {
+    if (this.buckets.size > 10_000) {
+      this.buckets.clear();
+    }
     let bucket = this.buckets.get(userId);
     if (!bucket) {
       bucket = new TokenBucket(this.refillPerSec, this.burst);

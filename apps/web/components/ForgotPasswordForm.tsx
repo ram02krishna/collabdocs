@@ -4,18 +4,13 @@ import { ArrowLeft, CheckCircle2, KeyRound, MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiClientError } from '@/lib/api';
+import { formatTimer } from '@/lib/cn';
 import { AuthLayout } from './AuthLayout';
 import { OtpInput } from './OtpInput';
 import { PasswordInput } from './PasswordInput';
 import { Button, Field, Input } from './ui';
 
 type Step = 'email' | 'otp' | 'password' | 'done';
-
-function formatTimer(totalSeconds: number): string {
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export function ForgotPasswordForm() {
   const [step, setStep] = useState<Step>('email');

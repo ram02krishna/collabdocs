@@ -269,6 +269,7 @@ export async function runCompactionPass(
 
 export async function cleanupExpiredTokensAndLinks(db: Database): Promise<void> {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const otpCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   await db.refreshToken.deleteMany({
     where: {
       OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }],
@@ -277,6 +278,11 @@ export async function cleanupExpiredTokensAndLinks(db: Database): Promise<void> 
   await db.shareLink.deleteMany({
     where: {
       OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }],
+    },
+  });
+  await db.emailOtp.deleteMany({
+    where: {
+      OR: [{ expiresAt: { lt: otpCutoff } }, { consumedAt: { lt: otpCutoff } }],
     },
   });
 }

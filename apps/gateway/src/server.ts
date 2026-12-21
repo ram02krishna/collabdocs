@@ -431,8 +431,11 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     roomManager,
     listen: (port: number) =>
       new Promise<number>((resolve, reject) => {
+        // Match Render/cloud proxy idle timeouts to avoid intermittent 502 Bad Gateway errors.
+        httpServer.keepAliveTimeout = 120_000;
+        httpServer.headersTimeout = 125_000;
         httpServer.once('error', reject);
-        httpServer.listen(port, () => {
+        httpServer.listen(port, '0.0.0.0', () => {
           const addr = httpServer.address();
           resolve(typeof addr === 'object' && addr ? addr.port : port);
         });
