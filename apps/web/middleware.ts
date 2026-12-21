@@ -6,32 +6,10 @@ export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-export function hasSessionCookies(request: Pick<NextRequest, 'cookies'>): boolean {
-  const access = request.cookies.get('access_token')?.value;
-  const refresh = request.cookies.get('refresh_token')?.value;
-  return Boolean((access && access.length > 0) || (refresh && refresh.length > 0));
-}
-
-export function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
-    pathname === '/favicon.ico' ||
-    isPublicPath(pathname)
-  ) {
-    return NextResponse.next();
-  }
-
-  if (!hasSessionCookies(request)) {
-    const loginUrl = new URL('/login', request.url);
-    if (pathname !== '/') {
-      loginUrl.searchParams.set('next', pathname);
-    }
-    return NextResponse.redirect(loginUrl);
-  }
-
+export function middleware(_request: NextRequest) {
+  // When the API is hosted on a separate domain (e.g. Render + Vercel), session cookies
+  // belong to the API origin and are not visible to Next.js middleware on the web origin.
+  // Route protection and 401 redirects are enforced client-side by AuthProvider via /api/auth/me.
   return NextResponse.next();
 }
 
