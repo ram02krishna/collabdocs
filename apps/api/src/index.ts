@@ -63,9 +63,13 @@ async function main(): Promise<void> {
     pubsub,
   });
 
-  const server = app.listen(config.API_PORT, () => {
-    logger.info({ port: config.API_PORT, redis: Boolean(redisPubSub) }, 'API server listening');
+  const port = config.PORT ?? config.API_PORT;
+  const server = app.listen(port, '0.0.0.0', () => {
+    logger.info({ port, redis: Boolean(redisPubSub) }, 'API server listening');
   });
+  // Match Render/cloud proxy idle timeouts to avoid intermittent 502 Bad Gateway errors.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down API server');
