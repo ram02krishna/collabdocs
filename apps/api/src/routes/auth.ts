@@ -1065,10 +1065,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         { sub: publicUser.id, email: publicUser.email, name: publicUser.name },
         config.JWT_ACCESS_SECRET,
       );
+      const sameSite = config.COOKIE_SAME_SITE ?? 'lax';
       res.cookie('access_token', accessToken, {
         httpOnly: true,
-        sameSite: 'lax',
-        secure: config.NODE_ENV === 'production',
+        sameSite,
+        secure: sameSite === 'none' ? true : config.NODE_ENV === 'production',
         path: '/',
         maxAge: 15 * 60 * 1000,
       });

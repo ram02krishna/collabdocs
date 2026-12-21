@@ -6,6 +6,7 @@ FROM base AS deps
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/db/package.json packages/db/package.json
+COPY packages/db/prisma packages/db/prisma
 COPY packages/crdt/package.json packages/crdt/package.json
 COPY apps/gateway/package.json apps/gateway/package.json
 RUN pnpm install --frozen-lockfile
