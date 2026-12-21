@@ -215,7 +215,7 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
     path.startsWith('/api/auth/login') ||
     path.startsWith('/api/auth/register') ||
     path.startsWith('/api/auth/forgot-password') ||
-    path.startsWith('/api/auth/google') && path === '/api/auth/google' ||
+    path === '/api/auth/google' ||
     path.startsWith('/api/auth/config') ||
     path.startsWith('/api/auth/refresh');
 
