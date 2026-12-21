@@ -73,6 +73,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down API server');
+    server.closeAllConnections?.();
     server.close(async () => {
       await redisPubSub?.close();
       await dbClient.close();

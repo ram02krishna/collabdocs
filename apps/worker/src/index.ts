@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   });
 
   await new Promise<void>((resolve) => {
-    metricsServer.listen(config.WORKER_METRICS_PORT, () => resolve());
+    metricsServer.listen(config.WORKER_METRICS_PORT, '0.0.0.0', () => resolve());
   });
 
   logger.info(
