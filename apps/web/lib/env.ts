@@ -13,8 +13,14 @@ let cachedEnv: WebEnv | null = null;
 export function getWebEnv(): WebEnv {
   if (cachedEnv) return cachedEnv;
   const parsed = webEnvSchema.parse({
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000',
-    NEXT_PUBLIC_WS_URL: process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:4001/ws',
+    NEXT_PUBLIC_API_URL: (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(
+      /\/+$/,
+      '',
+    ),
+    NEXT_PUBLIC_WS_URL: (process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:4001/ws').replace(
+      /\/+$/,
+      '',
+    ),
     NEXT_PUBLIC_GOOGLE_CLIENT_ID: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || undefined,
   });
   cachedEnv = parsed;

@@ -145,6 +145,32 @@ export class ApiClientError extends Error {
   }
 }
 
+const TOKEN_STORAGE_KEY = 'collabdocs-access-token';
+
+let memoryAccessToken: string | null = null;
+
+export function getAccessToken(): string | null {
+  if (memoryAccessToken) return memoryAccessToken;
+  if (typeof window === 'undefined') return null;
+  try {
+    memoryAccessToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    return memoryAccessToken;
+  } catch {
+    return null;
+  }
+}
+
+export function setAccessToken(token: string | null): void {
+  memoryAccessToken = token;
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
 let refreshPromise: Promise<boolean> | null = null;
 
 async function tryRefresh(baseUrl: string, fetchImpl: typeof fetch): Promise<boolean> {
@@ -158,7 +184,16 @@ async function tryRefresh(baseUrl: string, fetchImpl: typeof fetch): Promise<boo
             'X-Requested-With': 'XMLHttpRequest',
           },
         });
-        return res.ok;
+        if (!res.ok) return false;
+        try {
+          const raw = (await res.json()) as { accessToken?: unknown };
+          if (typeof raw.accessToken === 'string' && raw.accessToken.length > 0) {
+            setAccessToken(raw.accessToken);
+          }
+        } catch {
+          // ignore parse error; cookie rotation still succeeded
+        }
+        return true;
       } catch {
         return false;
       } finally {
@@ -187,12 +222,14 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
   const method = options.method ?? 'GET';
 
   const makeRequest = async () => {
+    const token = getAccessToken();
     try {
       return await fetchImpl(`${baseUrl}${path}`, {
         method,
         credentials: 'include',
         headers: {
           'X-Requested-With': 'XMLHttpRequest',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
@@ -217,6 +254,7 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
     path.startsWith('/api/auth/forgot-password') ||
     path === '/api/auth/google' ||
     path.startsWith('/api/auth/config') ||
+    path.startsWith('/api/auth/logout') ||
     path.startsWith('/api/auth/refresh');
 
   if (res.status === 401 && !options.skipAuthRefresh && !isAuthEndpoint) {
@@ -253,7 +291,10 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
 }
 
 const voidSchema = z.undefined();
-const userResponseSchema = z.object({ user: userSchema });
+const userResponseSchema = z.object({
+  user: userSchema,
+  accessToken: z.string().optional(),
+});
 const workspacesResponseSchema = z.object({ workspaces: z.array(workspaceSchema) });
 const workspaceResponseSchema = z.object({ workspace: workspaceSchema });
 const documentsResponseSchema = z.object({ documents: z.array(documentSchema) });

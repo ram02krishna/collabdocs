@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
-import { api, ApiClientError, type ApiUser, type OtpInitResponse } from '@/lib/api';
+import { api, ApiClientError, setAccessToken, type ApiUser, type OtpInitResponse } from '@/lib/api';
 import { loginUrl } from '@/lib/nav';
 
 interface AuthContextValue {
@@ -49,6 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (input: { email: string; password: string }) => {
       const res = await api.login(input);
+      if (res.accessToken) setAccessToken(res.accessToken);
       queryClient.setQueryData(['auth', 'me'], res.user);
       return res.user;
     },
@@ -65,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const verifyRegisterOtp = useCallback(
     async (input: { email: string; code: string }) => {
       const res = await api.verifyRegisterOtp(input);
+      if (res.accessToken) setAccessToken(res.accessToken);
       queryClient.setQueryData(['auth', 'me'], res.user);
       return res.user;
     },
@@ -74,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithGoogle = useCallback(
     async (credential: string) => {
       const res = await api.googleAuth({ credential });
+      if (res.accessToken) setAccessToken(res.accessToken);
       queryClient.setQueryData(['auth', 'me'], res.user);
       return res.user;
     },
@@ -93,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Always complete local sign-out even if the API server is temporarily unreachable.
     } finally {
+      setAccessToken(null);
       queryClient.clear();
       router.replace('/login');
     }

@@ -560,7 +560,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       const publicUser = toPublicUser(createdUser);
       const tokens = await issueSessionTokens(publicUser);
       setAuthCookies(res, config, tokens);
-      res.status(201).json({ user: publicUser });
+      res.status(201).json({ user: publicUser, accessToken: tokens.accessToken });
     }),
   );
 
@@ -595,7 +595,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       const publicUser = toPublicUser(user);
       const tokens = await issueSessionTokens(publicUser);
       setAuthCookies(res, config, tokens);
-      res.status(200).json({ user: publicUser });
+      res.status(200).json({ user: publicUser, accessToken: tokens.accessToken });
     }),
   );
 
@@ -662,7 +662,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       const publicUser = toPublicUser(user);
       const tokens = await issueSessionTokens(publicUser);
       setAuthCookies(res, config, tokens);
-      res.status(200).json({ user: publicUser });
+      res.status(200).json({ user: publicUser, accessToken: tokens.accessToken });
     }),
   );
 
@@ -1008,7 +1008,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         config.JWT_ACCESS_SECRET,
       );
       setAuthCookies(res, config, { accessToken, refreshToken: nextRefreshToken });
-      res.status(200).json({ user: publicUser });
+      res.status(200).json({ user: publicUser, accessToken });
     }),
   );
 
@@ -1074,7 +1074,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         maxAge: 15 * 60 * 1000,
       });
 
-      res.status(200).json({ user: publicUser });
+      res.status(200).json({ user: publicUser, accessToken });
     }),
   );
 

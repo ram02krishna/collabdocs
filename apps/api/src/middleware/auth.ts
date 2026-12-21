@@ -20,7 +20,15 @@ declare global {
 
 export function createRequireAuth(config: Pick<ApiConfig, 'JWT_ACCESS_SECRET'>): RequestHandler {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
-    const token = req.cookies?.[ACCESS_COOKIE_NAME];
+    const authHeader = req.get('authorization');
+    const bearerToken =
+      authHeader && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : undefined;
+    const cookieToken = req.cookies?.[ACCESS_COOKIE_NAME];
+    const token =
+      typeof cookieToken === 'string' && cookieToken.length > 0 ? cookieToken : bearerToken;
+
     if (typeof token !== 'string' || token.length === 0) {
       next(AppError.unauthorized('Authentication required'));
       return;
