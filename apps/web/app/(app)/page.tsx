@@ -22,63 +22,198 @@ function hash(id: string): number {
   return h >>> 0;
 }
 
-const PALETTE = ['#ddd6fe', '#bfdbfe', '#a7f3d0', '#fde68a', '#fbcfe8', '#fed7aa'];
+const CANVAS_THEMES = [
+  { fill: '#ede9fe', stroke: '#8b5cf6', bar: '#a78bfa' },
+  { fill: '#dbeafe', stroke: '#3b82f6', bar: '#60a5fa' },
+  { fill: '#d1fae5', stroke: '#10b981', bar: '#34d399' },
+  { fill: '#fef3c7', stroke: '#f59e0b', bar: '#fbbf24' },
+  { fill: '#fce7f3', stroke: '#ec4899', bar: '#f472b6' },
+] as const;
 
 function CanvasArt({ id }: { id: string }) {
   const h = hash(id);
-  // `>>>` keeps the hash unsigned so indexes are never negative.
-  const c = (n: number) => PALETTE[(h >>> n) % PALETTE.length]!;
-  const x = (n: number, range: number) => 12 + ((h >>> n) % range);
+  const t1 = CANVAS_THEMES[h % CANVAS_THEMES.length]!;
+  const t2 = CANVAS_THEMES[(h + 2) % CANVAS_THEMES.length]!;
+  const t3 = CANVAS_THEMES[(h + 3) % CANVAS_THEMES.length]!;
+  const layout = h % 2;
+
   return (
     <div
       aria-hidden
-      className="relative h-full w-full overflow-hidden bg-canvas"
+      className="relative h-full w-full overflow-hidden bg-surface"
       style={{
         backgroundImage:
-          'radial-gradient(circle at center, rgb(var(--dot)) 1px, transparent 1.7px)',
-        backgroundSize: '16px 16px',
+          'radial-gradient(circle at center, rgb(var(--dot) / 0.7) 0.9px, transparent 1.4px)',
+        backgroundSize: '14px 14px',
       }}
     >
-      <svg viewBox="0 0 200 112" className="absolute inset-0 h-full w-full">
-        <rect
-          x={x(1, 30)}
-          y={x(3, 18)}
-          width="64"
-          height="40"
-          rx="8"
-          fill={c(2)}
-          stroke="rgb(var(--fg))"
-          strokeOpacity="0.75"
-          strokeWidth="1.6"
-        />
-        <circle
-          cx={118 + (h % 30)}
-          cy={36 + ((h >>> 5) % 20)}
-          r="20"
-          fill={c(4)}
-          stroke="rgb(var(--fg))"
-          strokeOpacity="0.75"
-          strokeWidth="1.6"
-        />
-        <path
-          d={`M ${x(1, 30) + 64} ${x(3, 18) + 20} L ${98 + (h % 30)} ${42 + ((h >>> 5) % 20)}`}
-          stroke="rgb(var(--fg))"
-          strokeOpacity="0.6"
-          strokeWidth="1.6"
-          fill="none"
-          strokeLinecap="round"
-        />
-        <rect
-          x={40 + ((h >>> 7) % 40)}
-          y="74"
-          width="52"
-          height="26"
-          rx="6"
-          fill={c(6)}
-          stroke="rgb(var(--fg))"
-          strokeOpacity="0.75"
-          strokeWidth="1.6"
-        />
+      <svg viewBox="0 0 240 128" className="absolute inset-0 h-full w-full">
+        <defs>
+          <marker
+            id={`arrow-${id.slice(0, 6)}`}
+            viewBox="0 0 8 8"
+            refX="6"
+            refY="4"
+            markerWidth="5"
+            markerHeight="5"
+            orient="auto-start-reverse"
+          >
+            <path
+              d="M 1 1.5 L 6 4 L 1 6.5"
+              fill="none"
+              stroke="rgb(var(--muted))"
+              strokeOpacity="0.65"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </marker>
+        </defs>
+
+        {/* Smooth connector curves */}
+        {layout === 0 ? (
+          <>
+            <path
+              d="M 96 46 C 122 46, 118 46, 140 46"
+              fill="none"
+              stroke="rgb(var(--muted))"
+              strokeOpacity="0.5"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              markerEnd={`url(#arrow-${id.slice(0, 6)})`}
+            />
+            <path
+              d="M 60 66 C 60 88, 72 90, 92 90"
+              fill="none"
+              stroke="rgb(var(--muted))"
+              strokeOpacity="0.45"
+              strokeWidth="1.3"
+              strokeDasharray="3 3"
+              strokeLinecap="round"
+            />
+          </>
+        ) : (
+          <>
+            <path
+              d="M 98 48 C 120 48, 120 72, 142 72"
+              fill="none"
+              stroke="rgb(var(--muted))"
+              strokeOpacity="0.5"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              markerEnd={`url(#arrow-${id.slice(0, 6)})`}
+            />
+            <path
+              d="M 176 50 C 176 34, 152 34, 134 34"
+              fill="none"
+              stroke="rgb(var(--muted))"
+              strokeOpacity="0.4"
+              strokeWidth="1.2"
+              strokeDasharray="3 3"
+              strokeLinecap="round"
+            />
+          </>
+        )}
+
+        {/* Primary card node with selection outline + corner handles */}
+        <g transform={layout === 0 ? 'translate(24, 24)' : 'translate(24, 28)'}>
+          <rect
+            x="0"
+            y="0"
+            width="72"
+            height="42"
+            rx="9"
+            fill={t1.fill}
+            fillOpacity="0.85"
+            stroke={t1.stroke}
+            strokeOpacity="0.55"
+            strokeWidth="1.25"
+          />
+          <rect x="10" y="12" width="32" height="5" rx="2.5" fill={t1.bar} fillOpacity="0.9" />
+          <rect x="10" y="22" width="48" height="3.5" rx="1.75" fill="#1e293b" fillOpacity="0.16" />
+          <rect x="10" y="29" width="38" height="3.5" rx="1.75" fill="#1e293b" fillOpacity="0.12" />
+          {/* Subtle Figma/Excalidraw selection handles */}
+          <rect
+            x="-3"
+            y="-3"
+            width="78"
+            height="48"
+            rx="11"
+            fill="none"
+            stroke="rgb(var(--brand))"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+          />
+          {[
+            [-5, -5],
+            [71, -5],
+            [-5, 41],
+            [71, 41],
+          ].map(([cx, cy], idx) => (
+            <rect
+              key={idx}
+              x={cx}
+              y={cy}
+              width="4"
+              height="4"
+              rx="1"
+              fill="rgb(var(--surface))"
+              stroke="rgb(var(--brand))"
+              strokeWidth="1"
+            />
+          ))}
+        </g>
+
+        {/* Secondary node */}
+        <g transform={layout === 0 ? 'translate(142, 22)' : 'translate(144, 52)'}>
+          <rect
+            x="0"
+            y="0"
+            width="68"
+            height="44"
+            rx="22"
+            fill={t2.fill}
+            fillOpacity="0.88"
+            stroke={t2.stroke}
+            strokeOpacity="0.55"
+            strokeWidth="1.25"
+          />
+          <rect x="16" y="16" width="36" height="4.5" rx="2.25" fill={t2.bar} fillOpacity="0.85" />
+          <rect x="20" y="24.5" width="28" height="3.5" rx="1.75" fill="#1e293b" fillOpacity="0.15" />
+        </g>
+
+        {/* Small sticky note accent */}
+        <g transform={layout === 0 ? 'translate(94, 72) rotate(-2)' : 'translate(58, 84) rotate(2)'}>
+          <rect
+            x="0"
+            y="0"
+            width="62"
+            height="32"
+            rx="5"
+            fill={t3.fill}
+            fillOpacity="0.92"
+            stroke={t3.stroke}
+            strokeOpacity="0.45"
+            strokeWidth="1"
+          />
+          <rect x="8" y="9" width="26" height="3.5" rx="1.75" fill={t3.bar} fillOpacity="0.85" />
+          <rect x="8" y="16.5" width="42" height="3" rx="1.5" fill="#1e293b" fillOpacity="0.14" />
+          <rect x="8" y="22.5" width="30" height="3" rx="1.5" fill="#1e293b" fillOpacity="0.1" />
+        </g>
+
+        {/* Tiny floating collaborator cursor */}
+        <g
+          transform={layout === 0 ? 'translate(190, 76)' : 'translate(132, 24)'}
+          opacity="0.85"
+        >
+          <path
+            d="M 0 0 L 0 11 L 3 8.2 L 5.2 12.2 L 7 11.2 L 4.8 7.4 L 8.5 7.4 Z"
+            fill="rgb(var(--brand))"
+            stroke="rgb(var(--surface))"
+            strokeWidth="1"
+            strokeLinejoin="round"
+          />
+        </g>
       </svg>
     </div>
   );
