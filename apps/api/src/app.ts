@@ -53,19 +53,25 @@ export function createApp(deps: CreateAppDeps): Application {
   const app = express();
   app.set('trust proxy', 1);
 
-  const allowedOrigins = new Set([config.WEB_ORIGIN]);
+  const allowedOrigins = new Set(
+    config.WEB_ORIGIN.split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  );
   if (config.NODE_ENV === 'development') {
-    try {
-      const parsed = new URL(config.WEB_ORIGIN);
-      if (parsed.hostname === 'localhost') {
-        parsed.hostname = '127.0.0.1';
-        allowedOrigins.add(parsed.origin);
-      } else if (parsed.hostname === '127.0.0.1') {
-        parsed.hostname = 'localhost';
-        allowedOrigins.add(parsed.origin);
+    for (const origin of Array.from(allowedOrigins)) {
+      try {
+        const parsed = new URL(origin);
+        if (parsed.hostname === 'localhost') {
+          parsed.hostname = '127.0.0.1';
+          allowedOrigins.add(parsed.origin);
+        } else if (parsed.hostname === '127.0.0.1') {
+          parsed.hostname = 'localhost';
+          allowedOrigins.add(parsed.origin);
+        }
+      } catch {
+        // ignore invalid URL; config schema already validates it
       }
-    } catch {
-      // ignore invalid URL; config schema already validates it
     }
   }
 
