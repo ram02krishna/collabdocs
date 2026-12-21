@@ -8,6 +8,7 @@ export const apiConfigSchema = z.object({
   DATABASE_URL: z.string().url(),
   WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
   COOKIE_SAME_SITE: z.enum(['lax', 'none']).default('lax'),
+  COOKIE_DOMAIN: z.string().optional(),
   WS_PUBLIC_URL: z.string().default('ws://localhost:4001/ws'),
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_REFRESH_SECRET: z.string().min(16),

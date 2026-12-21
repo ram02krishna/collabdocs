@@ -110,17 +110,19 @@ export function hashToken(token: string): string {
 
 export function setAuthCookies(
   res: Response,
-  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE'>,
+  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE' | 'COOKIE_DOMAIN'>,
   tokens: { accessToken: string; refreshToken: string },
 ): void {
   const sameSite = config.COOKIE_SAME_SITE;
   const secure = config.NODE_ENV === 'production' || sameSite === 'none';
+  const domain = config.COOKIE_DOMAIN?.trim() || undefined;
   res.cookie(ACCESS_COOKIE_NAME, tokens.accessToken, {
     httpOnly: true,
     sameSite,
     secure,
     path: '/',
     maxAge: ACCESS_TTL_SECONDS * 1000,
+    ...(domain ? { domain } : {}),
   });
   res.cookie(REFRESH_COOKIE_NAME, tokens.refreshToken, {
     httpOnly: true,
@@ -128,25 +130,29 @@ export function setAuthCookies(
     secure,
     path: '/',
     maxAge: REFRESH_TTL_SECONDS * 1000,
+    ...(domain ? { domain } : {}),
   });
 }
 
 export function clearAuthCookies(
   res: Response,
-  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE'>,
+  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE' | 'COOKIE_DOMAIN'>,
 ): void {
   const sameSite = config.COOKIE_SAME_SITE;
   const secure = config.NODE_ENV === 'production' || sameSite === 'none';
+  const domain = config.COOKIE_DOMAIN?.trim() || undefined;
   res.clearCookie(ACCESS_COOKIE_NAME, {
     httpOnly: true,
     sameSite,
     secure,
     path: '/',
+    ...(domain ? { domain } : {}),
   });
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
     sameSite,
     secure,
     path: '/',
+    ...(domain ? { domain } : {}),
   });
 }
