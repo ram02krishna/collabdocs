@@ -60,6 +60,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       setError(
         err instanceof ApiClientError ? err.message : 'Something went wrong. Please try again.',
       );
+    } finally {
       setSubmitting(false);
     }
   }

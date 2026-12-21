@@ -6,7 +6,19 @@ export const apiConfigSchema = z.object({
   LOG_LEVEL: z.string().default('info'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().url(),
-  WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
+  WEB_ORIGIN: z
+    .string()
+    .default('http://localhost:3000')
+    .refine(
+      (value) => {
+        const parts = value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return parts.length > 0 && parts.every((url) => z.string().url().safeParse(url).success);
+      },
+      { message: 'WEB_ORIGIN must be a valid URL or comma-separated list of URLs' },
+    ),
   WS_PUBLIC_URL: z.string().default('ws://localhost:4001/ws'),
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_REFRESH_SECRET: z.string().min(16),

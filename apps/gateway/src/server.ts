@@ -93,6 +93,12 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
   const httpServer = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (reqUrl.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'collabdocs-gateway', health: '/healthz' }));
+      return;
+    }
+
     if (reqUrl.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));

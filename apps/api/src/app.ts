@@ -53,35 +53,48 @@ export function createApp(deps: CreateAppDeps): Application {
   const app = express();
   app.set('trust proxy', 1);
 
-  const allowedOrigins = new Set([config.WEB_ORIGIN]);
+  const allowedOrigins = new Set(
+    config.WEB_ORIGIN.split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  );
   if (config.NODE_ENV === 'development') {
-    try {
-      const parsed = new URL(config.WEB_ORIGIN);
-      if (parsed.hostname === 'localhost') {
-        parsed.hostname = '127.0.0.1';
-        allowedOrigins.add(parsed.origin);
-      } else if (parsed.hostname === '127.0.0.1') {
-        parsed.hostname = 'localhost';
-        allowedOrigins.add(parsed.origin);
+    for (const origin of Array.from(allowedOrigins)) {
+      try {
+        const parsed = new URL(origin);
+        if (parsed.hostname === 'localhost') {
+          parsed.hostname = '127.0.0.1';
+          allowedOrigins.add(parsed.origin);
+        } else if (parsed.hostname === '127.0.0.1') {
+          parsed.hostname = 'localhost';
+          allowedOrigins.add(parsed.origin);
+        }
+      } catch {
+        // ignore invalid URL; config schema already validates it
       }
-    } catch {
-      // ignore invalid URL; config schema already validates it
     }
   }
 
-  app.use(helmet());
+  const corsOptions: cors.CorsOptions = {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+        cb(null, true);
+      } else {
+        cb(null, false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Requested-With', 'Authorization'],
+  };
+
   app.use(
-    cors({
-      origin: (origin, cb) => {
-        if (!origin || allowedOrigins.has(origin)) {
-          cb(null, true);
-        } else {
-          cb(null, false);
-        }
-      },
-      credentials: true,
+    helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     }),
   );
+  app.use(cors(corsOptions));
+  app.options('*', cors(corsOptions));
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => {
@@ -117,6 +130,10 @@ export function createApp(deps: CreateAppDeps): Application {
       },
     }),
   );
+
+  app.get('/', (_req, res) => {
+    res.status(200).json({ ok: true, service: 'collabdocs-api', health: '/healthz', ready: '/readyz' });
+  });
 
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ ok: true });
