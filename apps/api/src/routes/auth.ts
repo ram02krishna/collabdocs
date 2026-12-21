@@ -1065,14 +1065,13 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         { sub: publicUser.id, email: publicUser.email, name: publicUser.name },
         config.JWT_ACCESS_SECRET,
       );
-      const cookieDomain = config.COOKIE_DOMAIN?.trim() || undefined;
+      const sameSite = config.COOKIE_SAME_SITE ?? 'lax';
       res.cookie('access_token', accessToken, {
         httpOnly: true,
-        sameSite: config.COOKIE_SAME_SITE,
-        secure: config.NODE_ENV === 'production' || config.COOKIE_SAME_SITE === 'none',
+        sameSite,
+        secure: sameSite === 'none' ? true : config.NODE_ENV === 'production',
         path: '/',
         maxAge: 15 * 60 * 1000,
-        ...(cookieDomain ? { domain: cookieDomain } : {}),
       });
 
       res.status(200).json({ user: publicUser });

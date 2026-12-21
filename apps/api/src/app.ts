@@ -8,6 +8,7 @@ import type { Database } from '@collabdocs/db';
 import { AppError, MemoryPubSub, type Logger, type PubSub } from '@collabdocs/shared';
 import type { ApiConfig } from './config.js';
 import { createApiMetrics, type ApiMetrics } from './metrics.js';
+import { CloudinaryObjectStorage } from './lib/cloudinary.js';
 import { ResendEmailService, type EmailService } from './lib/email.js';
 import {
   verifyGoogleCredential as defaultVerifyGoogleCredential,
@@ -43,7 +44,11 @@ export interface CreateAppDeps {
 export function createApp(deps: CreateAppDeps): Application {
   const { db, pingDb, pingRedis, config, logger } = deps;
   const pubsub = deps.pubsub ?? new MemoryPubSub();
-  const storage = deps.storage ?? new S3ObjectStorage(config);
+  const storage =
+    deps.storage ??
+    (config.STORAGE_PROVIDER === 'cloudinary'
+      ? new CloudinaryObjectStorage(config)
+      : new S3ObjectStorage(config));
   const ipRateLimiter = deps.ipRateLimiter ?? new FixedWindowRateLimiter(30, 60_000);
   const emailRateLimiter = deps.emailRateLimiter ?? new FixedWindowRateLimiter(10, 60_000);
   const emailService = deps.emailService ?? new ResendEmailService(config, logger);
@@ -144,6 +149,43 @@ export function createApp(deps: CreateAppDeps): Application {
   });
 
   const requireAuth = createRequireAuth(config);
+
+  // Signed Cloudinary upload proxy runs before CSRF/cookie auth because it validates its own HMAC token.
+  app.put(
+    '/api/uploads/proxy',
+    express.raw({ type: ['image/*'], limit: '5mb' }),
+    async (req, res, next) => {
+      try {
+        if (!(storage instanceof CloudinaryObjectStorage)) {
+          throw AppError.notFound('Proxy uploads are only enabled for Cloudinary storage');
+        }
+        const key = typeof req.query.key === 'string' ? req.query.key : '';
+        const mime = typeof req.query.mime === 'string' ? req.query.mime : '';
+        const exp = Number(req.query.exp);
+        const sig = typeof req.query.sig === 'string' ? req.query.sig : '';
+
+        if (!key || !mime || !sig || !storage.verifyProxySignature(key, mime, exp, sig)) {
+          throw AppError.unauthorized('Invalid or expired upload signature');
+        }
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          throw AppError.badRequest('Empty image payload');
+        }
+
+        const asset = await db.asset.findFirst({
+          where: { objectKey: key },
+          select: { id: true },
+        });
+        if (!asset) {
+          throw AppError.notFound('Upload target not found');
+        }
+
+        await storage.uploadBuffer(key, mime, req.body);
+        res.status(200).json({ ok: true });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   app.use('/api', requireCsrfHeader);
   app.use(
