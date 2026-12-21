@@ -75,19 +75,26 @@ export function createApp(deps: CreateAppDeps): Application {
     }
   }
 
-  app.use(helmet());
+  const corsOptions: cors.CorsOptions = {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+        cb(null, true);
+      } else {
+        cb(null, false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Requested-With', 'Authorization'],
+  };
+
   app.use(
-    cors({
-      origin: (origin, cb) => {
-        if (!origin || allowedOrigins.has(origin)) {
-          cb(null, true);
-        } else {
-          cb(null, false);
-        }
-      },
-      credentials: true,
+    helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     }),
   );
+  app.use(cors(corsOptions));
+  app.options('*', cors(corsOptions));
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => {
