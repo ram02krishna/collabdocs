@@ -110,38 +110,43 @@ export function hashToken(token: string): string {
 
 export function setAuthCookies(
   res: Response,
-  config: Pick<ApiConfig, 'NODE_ENV'>,
+  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE'>,
   tokens: { accessToken: string; refreshToken: string },
 ): void {
-  const isProd = config.NODE_ENV === 'production';
+  const sameSite = config.COOKIE_SAME_SITE;
+  const secure = config.NODE_ENV === 'production' || sameSite === 'none';
   res.cookie(ACCESS_COOKIE_NAME, tokens.accessToken, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
+    sameSite,
+    secure,
     path: '/',
     maxAge: ACCESS_TTL_SECONDS * 1000,
   });
   res.cookie(REFRESH_COOKIE_NAME, tokens.refreshToken, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
+    sameSite,
+    secure,
     path: '/',
     maxAge: REFRESH_TTL_SECONDS * 1000,
   });
 }
 
-export function clearAuthCookies(res: Response, config: Pick<ApiConfig, 'NODE_ENV'>): void {
-  const isProd = config.NODE_ENV === 'production';
+export function clearAuthCookies(
+  res: Response,
+  config: Pick<ApiConfig, 'NODE_ENV' | 'COOKIE_SAME_SITE'>,
+): void {
+  const sameSite = config.COOKIE_SAME_SITE;
+  const secure = config.NODE_ENV === 'production' || sameSite === 'none';
   res.clearCookie(ACCESS_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
+    sameSite,
+    secure,
     path: '/',
   });
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
+    sameSite,
+    secure,
     path: '/',
   });
 }

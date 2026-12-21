@@ -1067,8 +1067,8 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       );
       res.cookie('access_token', accessToken, {
         httpOnly: true,
-        sameSite: 'lax',
-        secure: config.NODE_ENV === 'production',
+        sameSite: config.COOKIE_SAME_SITE,
+        secure: config.NODE_ENV === 'production' || config.COOKIE_SAME_SITE === 'none',
         path: '/',
         maxAge: 15 * 60 * 1000,
       });
