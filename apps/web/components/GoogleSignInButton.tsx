@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { getWebEnv } from '@/lib/env';
+import { useTheme } from './ThemeProvider';
 
 interface GoogleCredentialResponse {
   credential?: string;
@@ -81,6 +82,7 @@ export function GoogleSignInButton({
   text?: 'signin_with' | 'signup_with' | 'continue_with';
   disabled?: boolean;
 }) {
+  const { resolved } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const callbackRef = useRef(onCredential);
   const errorRef = useRef(onError);
@@ -134,7 +136,7 @@ export function GoogleSignInButton({
           },
         });
         window.google.accounts.id.renderButton(container, {
-          theme: 'outline',
+          theme: resolved === 'dark' ? 'filled_black' : 'outline',
           size: 'large',
           text,
           shape: 'rectangular',
@@ -151,7 +153,7 @@ export function GoogleSignInButton({
     return () => {
       active = false;
     };
-  }, [clientId, text]);
+  }, [clientId, text, resolved]);
 
   if (configLoaded && !clientId) {
     return (

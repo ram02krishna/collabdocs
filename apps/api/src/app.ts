@@ -131,6 +131,10 @@ export function createApp(deps: CreateAppDeps): Application {
     }),
   );
 
+  app.get('/', (_req, res) => {
+    res.status(200).json({ ok: true, service: 'collabdocs-api', health: '/healthz', ready: '/readyz' });
+  });
+
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ ok: true });
   });
