@@ -1,4 +1,5 @@
 import { FileText, ShieldCheck, Users } from 'lucide-react';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ThemeToggle } from './ThemeProvider';
 import { LogoMark } from './ui';
@@ -46,7 +47,7 @@ function Cursor({ color, name, className }: { color: string; name: string; class
 }
 
 /** A static taste of the canvas: dotted grid, a few shapes, and two collaborators' cursors. */
-function CanvasPreview() {
+export function CanvasPreview() {
   return (
     <div
       aria-hidden
@@ -148,12 +149,12 @@ function CanvasPreview() {
       <Cursor
         color="#7059f0"
         name="Maya"
-        className="absolute left-[150px] top-[188px] animate-float"
+        className="absolute left-[29%] top-[188px] animate-float"
       />
       <Cursor
         color="#059669"
         name="Dev"
-        className="absolute left-[400px] top-[70px] animate-float [animation-delay:-3s]"
+        className="absolute left-[77%] top-[70px] animate-float [animation-delay:-3s]"
       />
     </div>
   );
@@ -164,9 +165,12 @@ export function AuthLayout({ children }: { children: ReactNode }) {
     <main className="grid min-h-screen bg-surface lg:grid-cols-[1.05fr_1fr]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-bg p-12 lg:flex">
         <div className="pointer-events-none absolute -left-32 -top-32 h-[420px] w-[420px] rounded-full bg-brand/10 blur-3xl" />
-        <div className="relative flex items-center gap-2.5 text-lg font-bold tracking-tight">
+        <Link
+          href="/signin"
+          className="relative flex w-fit items-center gap-2.5 text-lg font-bold tracking-tight rounded-lg"
+        >
           <LogoMark /> CollabDocs
-        </div>
+        </Link>
 
         <div className="relative space-y-10">
           <h2 className="max-w-md text-[40px] font-bold leading-[1.1] tracking-tight">
@@ -193,9 +197,12 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </div>
         <div className="w-full max-w-sm animate-slide-up">
-          <div className="mb-10 flex items-center gap-2.5 text-lg font-bold tracking-tight lg:hidden">
+          <Link
+            href="/signin"
+            className="mb-10 flex w-fit items-center gap-2.5 text-lg font-bold tracking-tight lg:hidden rounded-lg"
+          >
             <LogoMark /> CollabDocs
-          </div>
+          </Link>
           {children}
         </div>
       </section>

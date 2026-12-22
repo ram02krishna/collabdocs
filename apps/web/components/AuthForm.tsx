@@ -18,7 +18,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const { login, register, verifyRegisterOtp, loginWithGoogle } = useAuth();
   const router = useRouter();
   const search = useSearchParams();
-  const next = safeNextPath(search.get('next'));
+  const next = safeNextPath(search.get('next'), '/home');
   const isLogin = mode === 'login';
 
   const [name, setName] = useState('');
@@ -312,7 +312,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       <p className="mt-6 text-center text-sm text-muted">
         {isLogin ? "Don't have an account? " : 'Already have an account? '}
         <Link
-          href={`${isLogin ? '/register' : '/login'}${authQuery}`}
+          href={`${isLogin ? '/register' : '/signin'}${authQuery}`}
           className="font-semibold text-brand-ink hover:underline"
         >
           {isLogin ? 'Create one' : 'Sign in'}

@@ -12,6 +12,13 @@ CollabDocs is a final-year computer science project: a real-time collaborative b
 - **Authentication, Google OAuth & Account Management**: Argon2id password hashing, mandatory Email OTP verification during registration, OTP-based Forgot Password reset, Resend email delivery, **Sign in with Google** and link/unlink in **Settings** (`/settings`), editable display name, sign out other devices, JWT access tokens with rotating refresh tokens, single-use WebSocket tickets, and per-document roles (`owner`, `editor`, `commenter`, `viewer`).
 - **Polished Workspace UX**: Inline document & workspace rename, refined light & dark themes, keyboard shortcuts modal (`Ctrl+/`), and responsive mobile drawer support.
 
+## Routes
+
+- `/` redirects directly to `/signin`.
+- `/home` is the signed-in workspace dashboard.
+- `/d/[id]` opens a document or canvas directly.
+- `/signin` and `/register` handle account access.
+
 ## Tech Stack
 
 | Layer                              | Technologies                                                                                |
@@ -81,13 +88,13 @@ docker compose -f infra/docker-compose.yml up --build
 
 Web: `http://localhost:3000` · API: `http://localhost:4000` · WebSocket via nginx: `ws://localhost:8080/ws`.
 
-## Testing
+## Validation
 
 ```bash
-pnpm lint && pnpm typecheck && pnpm test
+pnpm lint && pnpm typecheck
 ```
 
-Unit tests (Vitest) cover the CRDT (fractional index and canvas convergence), plain-text extraction, rate limiting, link sanitisation and redirect safety.
+GitHub Actions also builds the API, workspace packages, and web application on pushes and pull requests to `main`.
 
 ## Monitoring (Optional)
 
@@ -101,3 +108,7 @@ docker compose -f infra/docker-compose.yml --profile observability up -d
 
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — System architecture, sync flow, and storage compaction
 - [docs/API.md](./docs/API.md) — REST API routes and role permissions
+
+## License
+
+Released under the [MIT License](./LICENSE).

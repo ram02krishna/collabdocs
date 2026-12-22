@@ -322,7 +322,7 @@ function SidebarContent({
   return (
     <div className="flex h-full w-[272px] flex-col">
       <div className="flex h-14 shrink-0 items-center px-4">
-        <Link href="/" className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
+        <Link href="/home" className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
           <LogoMark />
           <span>CollabDocs</span>
         </Link>
@@ -523,10 +523,10 @@ function SidebarContent({
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" aria-label="Documents">
         <Link
-          href="/"
+          href="/home"
           className={cn(
             'mb-4 flex items-center gap-2.5 rounded-[10px] px-1.5 py-1.5 text-sm transition-colors',
-            pathname === '/'
+            pathname === '/home'
               ? 'bg-brand-soft font-semibold text-brand-ink'
               : 'text-fg/80 hover:bg-subtle hover:text-fg',
           )}
@@ -535,7 +535,7 @@ function SidebarContent({
             aria-hidden
             className={cn(
               'flex h-[22px] w-[22px] items-center justify-center rounded-md',
-              pathname === '/' ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
+              pathname === '/home' ? 'bg-brand-soft text-brand-ink' : 'bg-subtle text-muted',
             )}
           >
             <Home className="h-3.5 w-3.5" />
@@ -829,12 +829,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <PanelLeft className="h-[18px] w-[18px]" />
               </IconButton>
               {!inlineSidebar ? (
-                <Link href="/" aria-label="CollabDocs home" className="hidden shrink-0 sm:block">
+                <Link href="/home" aria-label="CollabDocs home" className="hidden shrink-0 sm:block">
                   <LogoMark className="h-7 w-7 rounded-lg" />
                 </Link>
               ) : null}
               <Link
-                href="/"
+                href="/home"
                 className="hidden max-w-[9rem] shrink-0 truncate rounded-lg px-1.5 py-1 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-fg xl:block"
               >
                 {activeWorkspace?.name ?? 'Workspace'}

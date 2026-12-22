@@ -237,7 +237,7 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
     } catch (err) {
       if (err instanceof TypeError) {
         throw new ApiClientError(
-          `Cannot reach API server at ${baseUrl}. Make sure the API server is running.`,
+          'Unable to connect to the service. Please try again shortly.',
           0,
           'NETWORK_ERROR',
         );

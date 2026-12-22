@@ -144,7 +144,7 @@ export default function DocumentEditorPage() {
           <div className="mt-5 flex gap-2">
             <Button onClick={() => void refetch()}>Try again</Button>
             <Link
-              href="/"
+              href="/home"
               className="inline-flex h-9 items-center rounded-[10px] px-3.5 text-sm font-medium text-muted hover:bg-subtle hover:text-fg"
             >
               Go home
