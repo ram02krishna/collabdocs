@@ -80,7 +80,7 @@ export function TrashView() {
     <div className="w-full animate-fade-in px-5 py-6 sm:px-8 sm:py-7">
       <div className="mb-6">
         <Link
-          href="/"
+          href="/home"
           className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-muted transition hover:bg-subtle hover:text-fg"
         >
           <ArrowLeft className="h-4 w-4" />

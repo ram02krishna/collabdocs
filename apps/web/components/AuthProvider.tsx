@@ -20,7 +20,7 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password'];
+const PUBLIC_ROUTES = ['/', '/signin', '/register', '/forgot-password'];
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -56,12 +56,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const register = useCallback(
-    async (input: { email: string; name: string; password: string }) => {
-      return api.register(input);
-    },
-    [],
-  );
+  const register = useCallback(async (input: { email: string; name: string; password: string }) => {
+    return api.register(input);
+  }, []);
 
   const verifyRegisterOtp = useCallback(
     async (input: { email: string; code: string }) => {
@@ -98,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setAccessToken(null);
       queryClient.clear();
-      router.replace('/login');
+      router.replace('/signin');
     }
   }, [queryClient, router]);
 

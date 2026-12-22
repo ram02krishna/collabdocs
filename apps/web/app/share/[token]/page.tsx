@@ -41,7 +41,7 @@ export default function RedeemShareLinkPage() {
             <h1 className="text-lg font-semibold">Share link unavailable</h1>
             <p className="text-sm text-muted">{error}</p>
             <Link
-              href="/"
+              href="/home"
               className="inline-block pt-2 text-sm font-semibold text-brand-ink hover:underline"
             >
               Go to your documents

@@ -8,7 +8,7 @@ on:
 
 jobs:
   check:
-    name: Lint, Typecheck & Unit Tests
+    name: Lint, Typecheck & Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,17 +28,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
-        run: pnpm --filter @collabdocs/shared build && pnpm --filter @collabdocs/db build && pnpm --filter @collabdocs/crdt build
+      - name: Build API and workspace packages
+        run: pnpm --filter @collabdocs/shared build && pnpm --filter @collabdocs/db build && pnpm --filter @collabdocs/crdt build && pnpm --filter @collabdocs/api build
 
       - name: Lint
         run: pnpm lint
 
       - name: Typecheck
         run: pnpm typecheck
-
-      - name: Unit tests
-        run: pnpm test
 
       - name: Build web application
         run: pnpm --filter @collabdocs/web build

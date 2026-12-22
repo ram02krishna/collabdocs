@@ -155,7 +155,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             // ignore
           }
           if (pathname.startsWith('/d/')) {
-            router.push('/');
+            router.push('/home');
           }
         }
         await Promise.all([
@@ -219,7 +219,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         await api.deleteDocument(doc.id);
         await invalidateDocs();
-        if (pathname === `/d/${doc.id}`) router.push('/');
+        if (pathname === `/d/${doc.id}`) router.push('/home');
         notify(`Moved "${doc.title}" to trash`, 'info', {
           action: {
             label: 'Undo',

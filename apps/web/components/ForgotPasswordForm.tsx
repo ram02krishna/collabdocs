@@ -128,7 +128,7 @@ export function ForgotPasswordForm() {
         <p className="mt-2 text-[15px] text-muted">
           Your password has been reset successfully. You can now sign in with your new password.
         </p>
-        <Link href="/login" className="mt-8 block">
+        <Link href="/signin" className="mt-8 block">
           <Button variant="primary" size="lg" className="w-full">
             Back to sign in
           </Button>
@@ -140,7 +140,7 @@ export function ForgotPasswordForm() {
   return (
     <AuthLayout>
       <Link
-        href="/login"
+        href="/signin"
         className="mb-5 inline-flex items-center gap-1.5 text-sm font-medium text-muted transition hover:text-fg"
       >
         <ArrowLeft className="h-4 w-4" />

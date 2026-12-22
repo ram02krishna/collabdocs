@@ -179,11 +179,21 @@ function CanvasArt({ id }: { id: string }) {
             strokeWidth="1.25"
           />
           <rect x="16" y="16" width="36" height="4.5" rx="2.25" fill={t2.bar} fillOpacity="0.85" />
-          <rect x="20" y="24.5" width="28" height="3.5" rx="1.75" fill="#1e293b" fillOpacity="0.15" />
+          <rect
+            x="20"
+            y="24.5"
+            width="28"
+            height="3.5"
+            rx="1.75"
+            fill="#1e293b"
+            fillOpacity="0.15"
+          />
         </g>
 
         {/* Small sticky note accent */}
-        <g transform={layout === 0 ? 'translate(94, 72) rotate(-2)' : 'translate(58, 84) rotate(2)'}>
+        <g
+          transform={layout === 0 ? 'translate(94, 72) rotate(-2)' : 'translate(58, 84) rotate(2)'}
+        >
           <rect
             x="0"
             y="0"
@@ -202,10 +212,7 @@ function CanvasArt({ id }: { id: string }) {
         </g>
 
         {/* Tiny floating collaborator cursor */}
-        <g
-          transform={layout === 0 ? 'translate(190, 76)' : 'translate(132, 24)'}
-          opacity="0.85"
-        >
+        <g transform={layout === 0 ? 'translate(190, 76)' : 'translate(132, 24)'} opacity="0.85">
           <path
             d="M 0 0 L 0 11 L 3 8.2 L 5.2 12.2 L 7 11.2 L 4.8 7.4 L 8.5 7.4 Z"
             fill="rgb(var(--brand))"
@@ -223,12 +230,14 @@ function DocArt({ id }: { id: string }) {
   const h = hash(id);
   const widths = [78, 92, 64, 86, 52].map((w, i) => `${Math.max(40, w - ((h >>> (i * 2)) % 18))}%`);
   return (
-    <div aria-hidden className="flex h-full w-full flex-col bg-surface px-5 pt-5">
-      <div className="mb-3 h-2.5 w-2/5 rounded-full bg-brand/30" />
-      <div className="space-y-2">
-        {widths.map((w, i) => (
-          <div key={i} className="h-1.5 rounded-full bg-line-strong/70" style={{ width: w }} />
-        ))}
+    <div aria-hidden className="h-full w-full bg-brand-soft px-7 pt-6">
+      <div className="h-full rounded-t-xl bg-surface px-5 pt-5 shadow-lift">
+        <div className="mb-3 h-2.5 w-2/5 rounded-full bg-brand/30" />
+        <div className="space-y-2">
+          {widths.map((w, i) => (
+            <div key={i} className="h-1.5 rounded-full bg-line-strong/70" style={{ width: w }} />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -244,9 +253,9 @@ function DocCard({ doc, index = 0 }: { doc: ApiDocument; index?: number }) {
         animationDelay: `${Math.min(index, 7) * 35}ms`,
         animationFillMode: 'both',
       }}
-      className="group flex animate-slide-up flex-col overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pop hover:ring-brand/40"
+      className="group flex animate-slide-up flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-200 hover:-translate-y-1 hover:border-brand hover:shadow-lift"
     >
-      <div className="h-32 overflow-hidden border-b border-line">
+      <div className="h-40 overflow-hidden border-b border-line">
         <div className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]">
           {isCanvas ? <CanvasArt id={doc.id} /> : <DocArt id={doc.id} />}
         </div>
@@ -329,57 +338,64 @@ export default function HomePage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl animate-fade-in px-4 py-8 sm:px-8 sm:py-12">
-      <header className="mb-8">
-        <span className="inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand-ink">
-          <span className="h-1.5 w-1.5 rounded-full bg-brand" />
-          {activeWorkspace?.name ?? 'Workspace'}
-        </span>
-        <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
+      <div className="rounded-3xl bg-brand p-5 text-brand-fg sm:p-10">
+        <p className="text-sm font-medium opacity-90">{activeWorkspace?.name ?? 'Workspace'}</p>
+        <h1 className="mt-2 break-words text-3xl font-extrabold tracking-[-0.03em] sm:text-5xl">
           {firstName ? `Welcome back, ${firstName}` : 'Your documents'}
         </h1>
-        <p className="mt-2 text-[15px] text-muted">
-          Pick up where you left off, or start something new.
-        </p>
-      </header>
+        <p className="mt-3 opacity-90">Pick up where you left off, or start something new.</p>
+        <form
+          onSubmit={(e) => void create('doc', e)}
+          className="mt-7 flex flex-col gap-3 rounded-2xl bg-surface p-2.5 text-fg shadow-lift sm:flex-row sm:items-center sm:pl-5"
+        >
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            placeholder="Give your new document or canvas a name…"
+            aria-label="New document title"
+            className="h-11 border-transparent bg-transparent px-0 text-base shadow-none hover:border-transparent focus:border-transparent focus:shadow-none"
+          />
+          <div className="flex shrink-0 gap-2">
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              icon={<Plus className="h-4 w-4" />}
+              disabled={!activeWorkspace || creating !== null}
+              loading={creating === 'doc'}
+            >
+              Document
+            </Button>
+            <Button
+              size="lg"
+              icon={<LayoutGrid className="h-4 w-4" />}
+              disabled={!activeWorkspace || creating !== null}
+              loading={creating === 'canvas'}
+              onClick={() => void create('canvas')}
+            >
+              Canvas
+            </Button>
+          </div>
+        </form>
+      </div>
 
-      <form
-        onSubmit={(e) => void create('doc', e)}
-        className="mb-12 flex flex-col gap-3 rounded-3xl bg-surface p-3 shadow-lift ring-1 ring-line sm:flex-row sm:items-center sm:pl-5"
-      >
-        <Input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
-          placeholder="Give your new document or canvas a name…"
-          aria-label="New document title"
-          className="h-11 border-transparent bg-transparent px-0 text-base shadow-none hover:border-transparent focus:border-transparent focus:shadow-none"
-        />
-        <div className="flex shrink-0 gap-2">
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            icon={<Plus className="h-4 w-4" />}
-            disabled={!activeWorkspace || creating !== null}
-            loading={creating === 'doc'}
-          >
-            Document
-          </Button>
-          <Button
-            size="lg"
-            icon={<LayoutGrid className="h-4 w-4" />}
-            disabled={!activeWorkspace || creating !== null}
-            loading={creating === 'canvas'}
-            onClick={() => void create('canvas')}
-          >
-            Canvas
-          </Button>
-        </div>
-      </form>
+      <dl className="my-8 grid grid-cols-3 divide-x divide-line border-y border-line py-5">
+        {[
+          ['Documents', documents.filter((d) => d.type === 'doc').length],
+          ['Canvases', documents.filter((d) => d.type === 'canvas').length],
+          ['Shared with me', sharedDocuments.length],
+        ].map(([label, count]) => (
+          <div key={label} className="flex flex-col-reverse px-3 first:pl-0 sm:px-6">
+            <dt className="text-xs text-muted sm:text-sm">{label}</dt>
+            <dd className="text-3xl font-bold text-brand-ink">{documentsLoading ? '–' : count}</dd>
+          </div>
+        ))}
+      </dl>
 
       <section aria-labelledby="recent-heading">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="recent-heading" className="text-lg font-semibold tracking-tight">
+          <h2 id="recent-heading" className="text-2xl font-bold tracking-tight">
             In this workspace
           </h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -435,7 +451,7 @@ export default function HomePage() {
         <section aria-labelledby="shared-heading" className="mt-14">
           <h2
             id="shared-heading"
-            className="mb-5 flex items-center gap-2 text-lg font-semibold tracking-tight"
+            className="mb-5 flex items-center gap-2 text-2xl font-bold tracking-tight"
           >
             <Users className="h-5 w-5 text-muted" /> Shared with me
           </h2>

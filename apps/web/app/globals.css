@@ -15,7 +15,7 @@
   --line-strong: 207 211 224;
   --fg: 20 22 33;
   --muted: 94 99 118;
-  --faint: 138 143 162;
+  --faint: 106 111 131;
   --canvas: 255 255 255;
   --dot: 206 210 224;
   --shadow: 18 22 44;
@@ -43,7 +43,7 @@
   --line-strong: 58 63 82;
   --fg: 241 243 249;
   --muted: 161 166 186;
-  --faint: 122 128 148;
+  --faint: 138 144 165;
   --canvas: 18 19 24;
   --dot: 48 52 68;
   --shadow: 4 5 10;
@@ -70,6 +70,11 @@
   body {
     @apply bg-bg font-sans text-fg antialiased;
     font-feature-settings: 'cv11', 'ss01';
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
   ::selection {
     background: rgb(var(--brand) / 0.22);

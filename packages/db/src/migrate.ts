@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { createLogger, loadConfig } from '@collabdocs/shared';
+import { retryOnMigrationLock } from './migrationRetry.js';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -27,12 +28,17 @@ export async function runMigrations(
     ? [prismaCli, 'migrate', 'deploy', '--schema', schemaPath]
     : [prismaCli, 'db', 'push', '--skip-generate', '--schema', schemaPath];
 
-  await execFileAsync(process.execPath, args, {
-    env: {
-      ...process.env,
-      DATABASE_URL: databaseUrl,
-    },
-  });
+  const logger = createLogger({ service: 'db-migrate' });
+  await retryOnMigrationLock(
+    () =>
+      execFileAsync(process.execPath, args, {
+        env: {
+          ...process.env,
+          DATABASE_URL: databaseUrl,
+        },
+      }),
+    logger,
+  );
 }
 
 async function main(): Promise<void> {
