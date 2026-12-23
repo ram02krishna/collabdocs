@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./env": {
+      "types": "./dist/env.d.ts",
+      "default": "./dist/env.js"
+    },
     "./redis": {
       "types": "./dist/redisPubsub.d.ts",
       "default": "./dist/redisPubsub.js"
