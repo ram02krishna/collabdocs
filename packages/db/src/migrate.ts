@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { createLogger, loadConfig } from '@collabdocs/shared';
+import { createLogger, loadConfig, loadDotEnv } from '@collabdocs/shared';
 import { retryOnMigrationLock } from './migrationRetry.js';
 
 const execFileAsync = promisify(execFile);
@@ -42,6 +42,7 @@ export async function runMigrations(
 }
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const logger = createLogger({ service: 'db-migrate' });
   const env = loadConfig(
     z.object({
