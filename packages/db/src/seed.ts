@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import argon2 from 'argon2';
 import { z } from 'zod';
-import { createLogger, loadConfig } from '@collabdocs/shared';
+import { createLogger, loadConfig, loadDotEnv } from '@collabdocs/shared';
 import { createDb } from './client.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -85,6 +85,7 @@ export async function seedDatabase(databaseUrl: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const logger = createLogger({ service: 'db-seed' });
   const env = loadConfig(
     z.object({

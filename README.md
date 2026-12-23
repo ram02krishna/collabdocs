@@ -53,7 +53,7 @@ collabdocs/
 
 ## Running Locally
 
-1. Copy `.env.example` to `.env` and fill in your secrets (the API automatically loads root `.env` on startup):
+1. Copy `.env.example` to `.env` and fill in your secrets (the API and standalone database commands automatically load the root `.env`):
    ```bash
    cp .env.example .env
    ```
