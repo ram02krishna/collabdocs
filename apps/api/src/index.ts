@@ -1,5 +1,6 @@
 import { createDb, runMigrations } from '@collabdocs/db';
-import { MemoryPubSub, createLogger, loadDotEnv } from '@collabdocs/shared';
+import { MemoryPubSub, createLogger } from '@collabdocs/shared';
+import { loadDotEnv } from '@collabdocs/shared/env';
 import { RedisPubSub } from '@collabdocs/shared/redis';
 import { createApp } from './app.js';
 import { loadApiConfig } from './config.js';

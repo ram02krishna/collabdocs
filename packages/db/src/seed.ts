@@ -2,7 +2,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import argon2 from 'argon2';
 import { z } from 'zod';
-import { createLogger, loadConfig, loadDotEnv } from '@collabdocs/shared';
+import { createLogger, loadConfig } from '@collabdocs/shared';
+import { loadDotEnv } from '@collabdocs/shared/env';
 import { createDb } from './client.js';
 
 const __filename = fileURLToPath(import.meta.url);
