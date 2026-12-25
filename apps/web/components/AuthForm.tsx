@@ -205,6 +205,13 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
           ? 'Sign in to continue to your workspace.'
           : 'Start collaborating in under a minute.'}
       </p>
+      <div
+        role="note"
+        className="mt-5 rounded-xl border border-line bg-subtle px-3.5 py-3 text-xs leading-relaxed text-muted"
+      >
+        <span className="font-semibold text-fg">First request may take a moment.</span>{' '}
+        Our backend is hosted on Render&apos;s free tier and can take 45–60 seconds to wake up.
+      </div>
 
       <div className="mt-7">
         <GoogleSignInButton
