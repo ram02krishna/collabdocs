@@ -75,9 +75,10 @@ export function ContextToolbar({
   const allLocked = shapes.every((s) => s.locked);
   const single = shapes.length === 1 ? first : null;
 
+  const width = Math.min(WIDTH, container.width - 16);
   const cx = Math.min(
-    Math.max(anchor.x + anchor.width / 2, WIDTH / 2 + 12),
-    Math.max(WIDTH / 2 + 12, container.width - WIDTH / 2 - 12),
+    Math.max(anchor.x + anchor.width / 2, width / 2 + 8),
+    Math.max(width / 2 + 8, container.width - width / 2 - 8),
   );
   // Sits above the rotation handle (26px stem + 6px knob); falls below the selection near the top edge.
   const above = anchor.y - 80;
@@ -86,12 +87,18 @@ export function ContextToolbar({
   return (
     <div
       className="pointer-events-none absolute z-20"
-      style={{ left: cx, top: Math.max(64, top), transform: 'translateX(-50%)' }}
+      style={{
+        left: cx,
+        top: Math.max(64, top),
+        transform: 'translateX(-50%)',
+        width: 'max-content',
+        maxWidth: container.width - 16,
+      }}
     >
       <div
         role="toolbar"
         aria-label="Selection tools"
-        className="pointer-events-auto flex animate-pop-in items-center gap-0.5 rounded-2xl bg-surface p-1 shadow-float"
+        className="pointer-events-auto flex max-w-full overflow-x-auto animate-pop-in items-center gap-0.5 rounded-2xl bg-surface p-1 shadow-float"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {fillable ? (
