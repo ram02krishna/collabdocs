@@ -2113,9 +2113,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     !editingId &&
     tool === 'select' &&
     anchor !== null;
+  // On phones the panel would cover the board, so it only opens on request there.
+  const autoPanel = size.width >= 640;
   const propsVisible =
     panelMode === 'open' ||
     (panelMode === 'auto' &&
+      autoPanel &&
       (selected.length > 0 ||
         CREATE_TOOLS.has(tool) ||
         tool === 'line' ||
@@ -2383,7 +2386,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           onFitSelection={fitSelection}
         />
 
-        <div className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-md:hidden">
+        <div className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-sm:bottom-auto max-sm:top-3 max-sm:max-w-[calc(100%-5rem)] max-sm:overflow-x-auto">
           <Menu>
             <MenuTrigger asChild>
               <IconButton

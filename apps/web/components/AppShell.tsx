@@ -809,7 +809,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ShellContext.Provider value={shellContext}>
-      <div className="app-shell flex h-screen overflow-hidden">
+      <div className="app-shell flex h-dvh overflow-hidden">
         <aside
           aria-label="Sidebar"
           aria-hidden={!inlineSidebar}
@@ -858,7 +858,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 href="/"
                 aria-label="CollabDocs landing page"
-                className={cn('shrink-0', inlineSidebar && 'lg:hidden')}
+                className={cn('shrink-0 max-sm:hidden', inlineSidebar && 'lg:hidden')}
               >
                 <LogoMark className="h-7 w-7 rounded-lg" />
               </Link>
@@ -892,11 +892,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
               <Menu>
                 <MenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="User menu"
-                    className="shrink-0 rounded-full"
-                  >
+                  <button type="button" aria-label="User menu" className="shrink-0 rounded-full">
                     <Avatar name={user?.name ?? 'Account'} size="md" />
                   </button>
                 </MenuTrigger>

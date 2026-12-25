@@ -93,7 +93,7 @@ export function LeftRail({
   return (
     <nav
       aria-label="Library"
-      className="pointer-events-auto absolute left-3 top-3 z-30 flex flex-col items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur animate-slide-up"
+      className="pointer-events-auto absolute left-3 top-3 z-30 flex flex-col sm:max-xl:top-20 items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur animate-slide-up"
     >
       {TABS.map(({ id, label, Icon }) => (
         <IconButton
@@ -173,7 +173,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
       className={cn(
         'pointer-events-auto absolute z-20 flex flex-col overflow-hidden rounded-2xl bg-surface shadow-float animate-panel-left',
         'bottom-16 left-[4.25rem] top-3 w-[300px]',
-        'max-md:inset-x-3 max-md:bottom-[4.25rem] max-md:left-3 max-md:top-auto max-md:h-[52%] max-md:w-auto',
+        'max-md:inset-x-3 max-md:bottom-[4.25rem] max-md:left-3 max-md:top-auto max-md:h-[52%] max-md:w-auto max-sm:bottom-[7.5rem] max-sm:h-[46%]',
       )}
     >
       <header className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">

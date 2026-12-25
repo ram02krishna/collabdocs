@@ -385,7 +385,7 @@ export function PropertiesPanel({
       className={cn(
         'pointer-events-auto absolute z-30 flex flex-col overflow-hidden rounded-2xl bg-surface shadow-float animate-panel-right',
         'right-3 top-3 max-h-[calc(100%-5.5rem)] w-[276px]',
-        'max-md:inset-x-3 max-md:bottom-[4.25rem] max-md:top-auto max-md:max-h-[46%] max-md:w-auto',
+        'max-md:inset-x-3 max-md:bottom-[4.25rem] max-md:top-auto max-md:max-h-[46%] max-md:w-auto max-sm:bottom-[7.5rem]',
       )}
     >
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-4 pr-2">

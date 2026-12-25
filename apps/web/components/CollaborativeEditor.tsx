@@ -13,6 +13,7 @@ import TaskList from '@tiptap/extension-task-list';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import {
+  MoreHorizontal,
   Cloud,
   CloudOff,
   Copy,
@@ -31,6 +32,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { registerDocumentPrint } from '@/lib/collab/print';
 import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
 import { Callout } from '@/lib/collab/extensions/callout';
 import { CodeBlockWithLang } from '@/lib/collab/extensions/codeBlockWithLang';
@@ -585,6 +587,13 @@ function EditorSession({
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor;
 
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    return registerDocumentPrint(editor.view.dom, () => titleRef.current);
+  }, [editor]);
+
   useEffect(() => {
     if (editor) {
       editor.setEditable(canEdit);
@@ -738,47 +747,102 @@ function EditorSession({
                 </MenuItem>
               </MenuContent>
             </Menu>
-            {canEdit ? (
-              <IconButton label="Edit selection with AI" onClick={() => setAssistantOpen(true)}>
-                <Wand2 className="h-4 w-4" />
+            <div className="flex items-center gap-0.5 max-md:hidden">
+              {canEdit ? (
+                <IconButton label="Edit selection with AI" onClick={() => setAssistantOpen(true)}>
+                  <Wand2 className="h-4 w-4" />
+                </IconButton>
+              ) : null}
+              <IconButton label="Summarize with AI" onClick={() => setSummaryOpen(true)}>
+                <Sparkles className="h-4 w-4" />
               </IconButton>
-            ) : null}
-            <IconButton label="Summarize with AI" onClick={() => setSummaryOpen(true)}>
-              <Sparkles className="h-4 w-4" />
-            </IconButton>
-            <IconButton
-              label="Outline"
-              active={outlineOpen}
-              onClick={() => {
-                setCommentsOpen(false);
-                setHistoryOpen(false);
-                setOutlineOpen((prev) => !prev);
-              }}
-            >
-              <ListTree className="h-4 w-4" />
-            </IconButton>
-            <IconButton
-              label="Comments"
-              active={commentsOpen}
-              onClick={() => {
-                setHistoryOpen(false);
-                setOutlineOpen(false);
-                setCommentsOpen((prev) => !prev);
-              }}
-            >
-              <MessageSquare className="h-4 w-4" />
-            </IconButton>
-            <IconButton
-              label="History"
-              active={historyOpen}
-              onClick={() => {
-                setCommentsOpen(false);
-                setOutlineOpen(false);
-                setHistoryOpen((prev) => !prev);
-              }}
-            >
-              <History className="h-4 w-4" />
-            </IconButton>
+              <IconButton
+                label="Outline"
+                active={outlineOpen}
+                onClick={() => {
+                  setCommentsOpen(false);
+                  setHistoryOpen(false);
+                  setOutlineOpen((prev) => !prev);
+                }}
+              >
+                <ListTree className="h-4 w-4" />
+              </IconButton>
+              <IconButton
+                label="Comments"
+                active={commentsOpen}
+                onClick={() => {
+                  setHistoryOpen(false);
+                  setOutlineOpen(false);
+                  setCommentsOpen((prev) => !prev);
+                }}
+              >
+                <MessageSquare className="h-4 w-4" />
+              </IconButton>
+              <IconButton
+                label="History"
+                active={historyOpen}
+                onClick={() => {
+                  setCommentsOpen(false);
+                  setOutlineOpen(false);
+                  setHistoryOpen((prev) => !prev);
+                }}
+              >
+                <History className="h-4 w-4" />
+              </IconButton>
+            </div>
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label="More actions" className="md:hidden">
+                  <MoreHorizontal className="h-4 w-4" />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent align="end">
+                {canEdit ? (
+                  <MenuItem
+                    icon={<Wand2 className="h-4 w-4" />}
+                    onSelect={() => setAssistantOpen(true)}
+                  >
+                    Edit selection with AI
+                  </MenuItem>
+                ) : null}
+                <MenuItem
+                  icon={<Sparkles className="h-4 w-4" />}
+                  onSelect={() => setSummaryOpen(true)}
+                >
+                  Summarize with AI
+                </MenuItem>
+                <MenuItem
+                  icon={<ListTree className="h-4 w-4" />}
+                  onSelect={() => {
+                    setOutlineOpen(true);
+                    setCommentsOpen(false);
+                    setHistoryOpen(false);
+                  }}
+                >
+                  Outline
+                </MenuItem>
+                <MenuItem
+                  icon={<MessageSquare className="h-4 w-4" />}
+                  onSelect={() => {
+                    setOutlineOpen(false);
+                    setCommentsOpen(true);
+                    setHistoryOpen(false);
+                  }}
+                >
+                  Comments
+                </MenuItem>
+                <MenuItem
+                  icon={<History className="h-4 w-4" />}
+                  onSelect={() => {
+                    setOutlineOpen(false);
+                    setCommentsOpen(false);
+                    setHistoryOpen(true);
+                  }}
+                >
+                  History
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           </div>
           {effectiveRole === 'owner' && revokedReason === null && (
             <Button
@@ -844,7 +908,7 @@ function EditorSession({
 
         <div className="flex-1 px-3 pb-16 pt-4 sm:px-6">
           <div
-            className="mx-auto min-h-[70vh] w-full max-w-[820px] animate-fade-in rounded-3xl bg-surface px-6 py-10 shadow-card ring-1 ring-line sm:px-14 sm:py-14"
+            className="mx-auto min-h-[70vh] w-full max-w-[820px] animate-fade-in rounded-3xl bg-surface px-4 py-6 sm:py-14 sm:px-14 shadow-card ring-1 ring-line"
             onMouseDown={() => {
               if (followingClientId !== null) setFollowingClientId(null);
             }}
@@ -953,7 +1017,9 @@ function EditableTitle({
   }
 
   if (!editable) {
-    return <h1 className="mb-6 break-words text-4xl font-bold tracking-tight">{title}</h1>;
+    return (
+      <h1 className="mb-6 break-words text-2xl font-bold tracking-tight sm:text-4xl">{title}</h1>
+    );
   }
 
   return (
@@ -972,7 +1038,7 @@ function EditableTitle({
           e.currentTarget.blur();
         }
       }}
-      className="-mx-2 mb-6 w-[calc(100%+1rem)] rounded-xl bg-transparent px-2 text-4xl font-bold tracking-tight placeholder:text-faint hover:bg-subtle/70 focus:bg-subtle/70 focus:outline-none"
+      className="-mx-2 mb-6 w-[calc(100%+1rem)] rounded-xl bg-transparent px-2 text-2xl font-bold tracking-tight sm:text-4xl placeholder:text-faint hover:bg-subtle/70 focus:bg-subtle/70 focus:outline-none"
       placeholder="Untitled"
     />
   );

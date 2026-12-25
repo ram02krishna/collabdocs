@@ -340,7 +340,7 @@ export function EditorToolbar({
         <div
           role="toolbar"
           aria-label="Formatting toolbar"
-          className="pointer-events-auto flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-xl border border-line/80 bg-surface/95 px-1.5 py-1 shadow-float backdrop-blur"
+          className="pointer-events-auto flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto sm:flex-wrap sm:justify-center overscroll-x-contain rounded-xl border border-line/80 bg-surface/95 px-1.5 py-1 shadow-float backdrop-blur"
         >
           <ToolbarButton
             label="Undo"

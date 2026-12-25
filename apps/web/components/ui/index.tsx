@@ -91,8 +91,8 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 const ICON_SIZES = {
-  sm: 'h-7 w-7 rounded-lg',
-  md: 'h-8 w-8 rounded-[10px]',
+  sm: 'h-7 w-7 rounded-lg [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10',
+  md: 'h-8 w-8 rounded-[10px] [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10',
   lg: 'h-10 w-10 rounded-xl',
 };
 
@@ -233,6 +233,7 @@ export const MenuContent = forwardRef<
         align={align}
         collisionPadding={12}
         className={cn(
+          'max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-[calc(100vw-1rem)] overflow-y-auto',
           'z-[70] min-w-[200px] origin-[var(--radix-dropdown-menu-content-transform-origin)] animate-pop-in rounded-2xl bg-surface p-1.5 shadow-pop focus-visible:ring-0 focus-visible:ring-offset-0',
           className,
         )}
@@ -348,9 +349,7 @@ export function Select<T extends string>({
                 <span className="min-w-0">
                   <span className="block truncate">{opt.label}</span>
                   {opt.description ? (
-                    <span className="block text-xs font-normal text-muted">
-                      {opt.description}
-                    </span>
+                    <span className="block text-xs font-normal text-muted">{opt.description}</span>
                   ) : null}
                 </span>
                 {selected ? <Check className="h-3.5 w-3.5 shrink-0 text-brand-ink" /> : null}

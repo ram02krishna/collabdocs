@@ -125,10 +125,15 @@ export async function renderCanvasPngBlob(
       image.src = svgUrl;
     });
 
-    const scale = 2;
+    // Stay within mobile canvas limits without distorting the aspect ratio.
+    const scale = Math.min(
+      2,
+      8192 / Math.max(width, height),
+      Math.sqrt(16_000_000 / (width * height)),
+    );
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.min(8192, Math.round(width * scale)));
-    canvas.height = Math.max(1, Math.min(8192, Math.round(height * scale)));
+    canvas.width = Math.max(1, Math.floor(width * scale));
+    canvas.height = Math.max(1, Math.floor(height * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context is unavailable');
 
