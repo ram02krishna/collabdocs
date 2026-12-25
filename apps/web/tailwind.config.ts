@@ -35,8 +35,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: [
-          'Figtree Variable',
-          'Figtree',
+          'Plus Jakarta Sans Variable',
           'ui-sans-serif',
           'system-ui',
           '-apple-system',
@@ -46,8 +45,18 @@ const config: Config = {
           'Arial',
           'sans-serif',
         ],
+        display: ['Bricolage Grotesque Variable', 'Plus Jakarta Sans Variable', 'sans-serif'],
         hand: ['Kalam', 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', 'cursive'],
-        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        mono: ['JetBrains Mono Variable', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+      },
+      fontSize: {
+        xs: ['0.8125rem', { lineHeight: '1.15rem' }],
+        sm: ['0.9063rem', { lineHeight: '1.4rem' }],
+        base: ['1rem', { lineHeight: '1.6rem' }],
+        lg: ['1.1875rem', { lineHeight: '1.7rem' }],
+        xl: ['1.375rem', { lineHeight: '1.85rem', letterSpacing: '-0.01em' }],
+        '2xl': ['1.625rem', { lineHeight: '2.1rem', letterSpacing: '-0.02em' }],
+        '3xl': ['2rem', { lineHeight: '2.4rem', letterSpacing: '-0.025em' }],
       },
       borderRadius: {
         xl: '0.875rem',

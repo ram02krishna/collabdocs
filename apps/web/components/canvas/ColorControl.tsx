@@ -29,7 +29,7 @@ export function ColorSwatch({ color, className }: { color: string; className?: s
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 function toHex6(color: string): string {
-  if (!HEX.test(color)) return '#7059f0';
+  if (!HEX.test(color)) return '#2f4de0';
   if (color.length === 4) return `#${[...color.slice(1)].map((c) => c + c).join('')}`;
   return color.toLowerCase();
 }
@@ -83,7 +83,7 @@ export function ColorPopover({
                 title={c === 'auto' ? 'Automatic' : c === 'transparent' ? 'None' : c}
                 onClick={() => onChange(c)}
                 className={cn(
-                  'relative flex h-8 w-8 items-center justify-center rounded-lg transition-transform hover:scale-110',
+                  'relative flex h-8 w-8 items-center justify-center rounded-lg',
                   selected && 'ring-2 ring-brand ring-offset-2 ring-offset-surface',
                 )}
               >
@@ -117,7 +117,7 @@ export function ColorPopover({
               e.stopPropagation();
               if (e.key === 'Enter') commitDraft();
             }}
-            placeholder="#7059F0"
+            placeholder="#2F4DE0"
             maxLength={7}
             aria-label={`${label} hex value`}
             className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2.5 font-mono text-xs uppercase focus:border-brand focus:outline-none focus:shadow-ring"

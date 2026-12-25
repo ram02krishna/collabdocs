@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { getWebEnv } from '@/lib/env';
 import { useTheme } from './ThemeProvider';
@@ -76,11 +76,14 @@ export function GoogleSignInButton({
   onError,
   text = 'continue_with',
   disabled = false,
+  footer,
 }: {
   onCredential: (credential: string) => void;
   onError?: (message: string) => void;
   text?: 'signin_with' | 'signup_with' | 'continue_with';
   disabled?: boolean;
+  /** Shown under the button, and only when Google sign-in is set up. */
+  footer?: ReactNode;
 }) {
   const { resolved } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -155,14 +158,8 @@ export function GoogleSignInButton({
     };
   }, [clientId, text, resolved]);
 
-  if (configLoaded && !clientId) {
-    return (
-      <div className="rounded-xl border border-dashed border-line bg-subtle/60 px-3.5 py-2.5 text-center text-xs text-muted">
-        Google Sign-In requires <code className="font-mono text-[11px]">GOOGLE_CLIENT_ID</code> to
-        be configured on the server.
-      </div>
-    );
-  }
+  // Customers should not see server setup messages.
+  if (configLoaded && !clientId) return null;
 
   if (loadFailed) {
     return (
@@ -173,14 +170,17 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div
-      className={
-        disabled
-          ? 'pointer-events-none flex w-full justify-center opacity-50'
-          : 'flex w-full justify-center'
-      }
-    >
-      <div ref={containerRef} className="flex min-h-[42px] w-full justify-center" />
-    </div>
+    <>
+      <div
+        className={
+          disabled
+            ? 'pointer-events-none flex w-full justify-center opacity-50'
+            : 'flex w-full justify-center'
+        }
+      >
+        <div ref={containerRef} className="flex min-h-[42px] w-full justify-center" />
+      </div>
+      {footer}
+    </>
   );
 }

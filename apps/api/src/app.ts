@@ -18,7 +18,9 @@ import { S3ObjectStorage, type ObjectStorage } from './lib/s3.js';
 import { createRequireAuth } from './middleware/auth.js';
 import { requireCsrfHeader } from './middleware/csrf.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
+import { createAskRouter } from './routes/ask.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createImportRouter } from './routes/importPdf.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createShareLinksRouter } from './routes/shareLinks.js';
 import { createSearchRouter } from './routes/search.js';
@@ -187,6 +189,8 @@ export function createApp(deps: CreateAppDeps): Application {
     }),
   );
   app.use('/api/share-links', createShareLinksRouter(db, pubsub, requireAuth));
+  app.use('/api/import', createImportRouter(db, config, requireAuth));
+  app.use('/api/ask', createAskRouter(db, config, requireAuth));
   app.use('/api/search', createSearchRouter(db, requireAuth));
   app.use('/api/uploads', createUploadsRouter(db, storage, requireAuth));
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { PUBLIC_ROUTES } from '@/lib/site';
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
@@ -20,13 +22,13 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const PUBLIC_ROUTES = ['/', '/signin', '/register', '/forgot-password'];
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const pathname = usePathname();
   const isPublic = PUBLIC_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+  const isAuthEntry = ['/signin', '/register', '/forgot-password'].includes(pathname);
+  const shouldLoadUser = !isAuthEntry;
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['auth', 'me'],
@@ -35,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return res.user;
     },
     retry: false,
-    enabled: !isPublic,
+    enabled: shouldLoadUser,
     staleTime: 60_000,
   });
 
@@ -107,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user: data ?? null,
-        isLoading: isPublic ? false : isLoading,
+        isLoading: shouldLoadUser && isLoading,
         login,
         register,
         verifyRegisterOtp,

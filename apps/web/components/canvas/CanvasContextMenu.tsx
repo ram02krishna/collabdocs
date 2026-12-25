@@ -48,7 +48,7 @@ function Item({
         {icon}
       </span>
       <span className="flex-1">{label}</span>
-      {shortcut ? <span className="text-[11px] font-medium text-faint">{shortcut}</span> : null}
+      {shortcut ? <span className="text-xs font-medium text-faint">{shortcut}</span> : null}
     </ContextMenu.Item>
   );
 }

@@ -169,12 +169,12 @@ export function SettingsView() {
       </div>
 
       <div className="mx-auto w-full max-w-4xl">
-        <header className="mb-8 flex items-start gap-3.5 border-b border-line pb-5">
+        <header className="page-header mb-8 flex items-start gap-3.5">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted">
             <Settings className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Account settings</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">Account settings</h1>
             <p className="mt-0.5 text-sm text-muted">
               Manage your profile, connected Google account, and password security.
             </p>
@@ -291,7 +291,7 @@ export function SettingsView() {
                 {googleLinked ? (
                   <div className="flex flex-col gap-3 rounded-xl border border-line bg-subtle/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium uppercase tracking-wide text-faint">
+                      <div className="text-xs font-medium uppercase tracking-wide text-faint">
                         Google email
                       </div>
                       <div className="mt-0.5 truncate text-sm font-medium">

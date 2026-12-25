@@ -35,6 +35,21 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       return;
     }
 
+    // Body parser errors (too large, malformed) are the caller's mistake, not a server fault.
+    const status = (err as { status?: unknown; type?: unknown }).status;
+    if (typeof (err as { type?: unknown }).type === 'string' && typeof status === 'number') {
+      if (status >= 400 && status < 500) {
+        res.status(status).json({
+          error:
+            status === 413
+              ? { code: 'PAYLOAD_TOO_LARGE', message: 'That file or request is too large' }
+              : { code: 'BAD_REQUEST', message: 'The request could not be read' },
+          requestId,
+        });
+        return;
+      }
+    }
+
     logger.error({ err, requestId }, 'Unhandled error');
     res.status(500).json({
       error: {

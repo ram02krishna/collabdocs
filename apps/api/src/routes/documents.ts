@@ -1,3 +1,6 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { Router, type RequestHandler } from 'express';
 import * as Y from 'yjs';
 import { z } from 'zod';
@@ -14,13 +17,21 @@ import {
   extractPlainTextFromYDoc,
   hasAtLeastRole,
   publishControlEvent,
+  readCanvasShapes,
   restoreDocContentFromState,
   roleSchema,
   type PubSub,
   type Role,
 } from '@collabdocs/shared';
 import type { ApiConfig } from '../config.js';
+import {
+  MAX_SUMMARY_CHARS,
+  requestDiagram,
+  requestRewrite,
+  requestSummary,
+} from '../lib/ai.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
+import { FixedWindowRateLimiter } from '../lib/rateLimit.js';
 import { generateOpaqueToken, hashToken, signWsTicket } from '../lib/tokens.js';
 import { getAuthUser } from '../middleware/auth.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
@@ -107,10 +118,33 @@ export interface DocumentsRouterDeps {
   requireAuth: RequestHandler;
 }
 
+const rewriteSchema = z.object({
+  text: z.string().min(1).max(5000),
+  action: z.enum(['improve', 'shorten', 'expand', 'grammar', 'translate', 'actions']),
+  language: z.enum(['English', 'Hindi', 'Spanish', 'French', 'German']).optional(),
+});
+const diagramRequestSchema = z.object({ prompt: z.string().trim().min(1).max(1000) });
+
 export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
   const { db, config, pubsub, requireAuth } = deps;
   const router = Router();
   router.use(requireAuth);
+  const aiRateLimiter = new FixedWindowRateLimiter(10, 60_000);
+
+  /** The AI service settings, after checking it is configured and the user is within limits. */
+  const useAi = (userId: string) => {
+    const { AI_SERVICE_URL: url, AI_INTERNAL_SECRET: secret } = config;
+    if (!url || !secret) {
+      throw new AppError('AI features are not configured on this server', {
+        statusCode: 503,
+        code: 'AI_DISABLED',
+      });
+    }
+    if (!aiRateLimiter.consume(userId).allowed) {
+      throw AppError.tooManyRequests('Too many AI requests. Try again in a minute.');
+    }
+    return { url, secret };
+  };
 
   async function requireDocRole(
     userId: string,
@@ -791,9 +825,11 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       const previewDoc = new Y.Doc();
       let plainText = '';
+      let shapeCount = 0;
       try {
         Y.applyUpdate(previewDoc, version.state);
         plainText = extractPlainTextFromYDoc(previewDoc);
+        shapeCount = readCanvasShapes(previewDoc).size;
       } finally {
         previewDoc.destroy();
       }
@@ -808,6 +844,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
           createdAt: version.createdAt,
           stateBase64: Buffer.from(version.state).toString('base64'),
           plainText,
+          shapeCount,
         },
       });
     }),
@@ -923,6 +960,77 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       });
 
       res.status(200).json({ ok: true, versionId: vid });
+    }),
+  );
+
+  router.post(
+    '/:id/summarize',
+    validateParams(docIdParam),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      await requireDocRole(user.id, id, 'viewer');
+
+      const ai = useAi(user.id);
+
+      const doc = await db.document.findUnique({ where: { id }, select: { title: true } });
+      // Read the live CRDT state: documents.plain_text lags until the worker compacts.
+      const state = await loadDocState(db, id);
+      const ydoc = new Y.Doc();
+      let text: string;
+      try {
+        if (state.snapshot) Y.applyUpdate(ydoc, state.snapshot);
+        for (const update of state.updates) Y.applyUpdate(ydoc, update);
+        text = extractPlainTextFromYDoc(ydoc).trim();
+      } finally {
+        ydoc.destroy();
+      }
+      if (!text) {
+        throw AppError.badRequest('There is no text to summarize yet');
+      }
+
+      const result = await requestSummary(
+        ai,
+        { title: doc?.title ?? '', text: text.slice(0, MAX_SUMMARY_CHARS) },
+      );
+      res.status(200).json({ ...result, truncated: text.length > MAX_SUMMARY_CHARS });
+    }),
+  );
+
+  router.post(
+    '/:id/rewrite',
+    validateParams(docIdParam),
+    validateBody(rewriteSchema),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      await requireDocRole(user.id, id, 'editor');
+      const ai = useAi(user.id);
+
+      // Stop the model if the user closes the dialog.
+      const abort = new AbortController();
+      res.on('close', () => abort.abort());
+      const body = await requestRewrite(ai, req.body, abort.signal);
+      res.status(200).set({
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Accel-Buffering': 'no',
+      });
+      // A failure midway cuts the connection, which the browser reports as an error.
+      await pipeline(Readable.fromWeb(body as NodeReadableStream), res).catch(() => res.destroy());
+    }),
+  );
+
+  router.post(
+    '/:id/diagram',
+    validateParams(docIdParam),
+    validateBody(diagramRequestSchema),
+    asyncHandler(async (req, res) => {
+      const user = getAuthUser(req);
+      const { id } = req.params as z.infer<typeof docIdParam>;
+      await requireDocRole(user.id, id, 'editor');
+      const { prompt } = req.body as z.infer<typeof diagramRequestSchema>;
+      res.status(200).json(await requestDiagram(useAi(user.id), prompt));
     }),
   );
 

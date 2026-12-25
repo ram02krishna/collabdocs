@@ -1,5 +1,6 @@
 import { PostgresDocStore, createDb, getEffectiveRole } from '@collabdocs/db';
 import { MemoryPubSub, createLogger } from '@collabdocs/shared';
+import { loadDotEnv } from '@collabdocs/shared/env';
 import { RedisPubSub } from '@collabdocs/shared/redis';
 import { loadGatewayConfig } from './config.js';
 import { MemoryDocStore } from './docStore.js';
@@ -8,6 +9,7 @@ import { createGatewayServer } from './server.js';
 import { MemoryTicketStore, RedisTicketStore, type TicketStore } from './ticketStore.js';
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const config = loadGatewayConfig();
   const logger = createLogger({
     service: 'gateway',

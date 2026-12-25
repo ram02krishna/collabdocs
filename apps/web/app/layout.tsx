@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
-import '@fontsource-variable/figtree';
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/jetbrains-mono';
 import '@fontsource/kalam/400.css';
 import '@fontsource/kalam/700.css';
 import { Providers } from '@/components/Providers';
@@ -16,7 +18,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#16181f' },
+    { media: '(prefers-color-scheme: dark)', color: '#121826' },
   ],
 };
 

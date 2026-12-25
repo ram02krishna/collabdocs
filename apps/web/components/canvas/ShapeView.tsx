@@ -351,6 +351,8 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
             y={inset.y}
             width={Math.max(0, inset.w)}
             height={Math.max(0, inset.h)}
+            // Free text has no box to stay inside, so never cut it off.
+            overflow={shape.kind === 'text' ? 'visible' : undefined}
           >
             <div
               style={{
@@ -358,7 +360,7 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
                 alignItems: vertical,
                 width: '100%',
                 height: '100%',
-                overflow: 'hidden',
+                overflow: shape.kind === 'text' ? 'visible' : 'hidden',
                 color: colors.text,
                 fontSize: shape.fontSize,
                 fontFamily: FONT_STACKS[shape.fontFamily],

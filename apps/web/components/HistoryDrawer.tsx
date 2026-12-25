@@ -133,7 +133,7 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                             {v.label ?? 'Auto snapshot'}
                           </div>
                           <div
-                            className="mt-0.5 text-[11px] text-muted"
+                            className="mt-0.5 text-xs text-muted"
                             title={new Date(v.createdAt).toLocaleString()}
                           >
                             {timeAgo(v.createdAt)}
@@ -141,7 +141,7 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                         </div>
                         <span
                           className={cn(
-                            'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                            'shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide',
                             v.kind === 'manual'
                               ? 'bg-brand-soft text-brand-ink'
                               : 'bg-subtle text-muted',
@@ -170,7 +170,7 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
           {selectedId && (
             <div className="border-t border-line bg-subtle/60 p-3">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted">
                   Read-only preview
                 </span>
                 {canEdit && (
@@ -192,9 +192,18 @@ export function HistoryDrawer({ docId, canEdit, open, onOpenChange }: HistoryDra
                     <div className="h-3 w-2/3 animate-pulse rounded bg-subtle" />
                   </div>
                 ) : (
-                  previewData?.plainText || (
-                    <span className="italic text-muted">Empty document</span>
-                  )
+                  <>
+                    {previewData?.shapeCount ? (
+                      <div className="mb-1 text-muted">
+                        Canvas with {previewData.shapeCount}{' '}
+                        {previewData.shapeCount === 1 ? 'item' : 'items'}
+                      </div>
+                    ) : null}
+                    {previewData?.plainText ||
+                      (previewData?.shapeCount ? null : (
+                        <span className="italic text-muted">Empty document</span>
+                      ))}
+                  </>
                 )}
               </div>
             </div>

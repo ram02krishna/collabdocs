@@ -170,7 +170,7 @@ export function CommentsSidebar({
             className="w-full resize-none rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm shadow-card placeholder:text-faint focus:border-brand focus:shadow-ring focus:outline-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-muted">Ctrl + Enter to send</span>
+            <span className="text-xs text-muted">Ctrl + Enter to send</span>
             <Button
               type="submit"
               size="sm"
@@ -213,7 +213,7 @@ export function CommentsSidebar({
                 )}
               >
                 <span>{label}</span>
-                <span className="text-[10px] opacity-75">{count}</span>
+                <span className="text-xs opacity-75">{count}</span>
               </button>
             );
           })}
@@ -262,7 +262,7 @@ export function CommentsSidebar({
                       <div className="truncate text-sm font-medium">
                         {root.authorName ?? 'Collaborator'}
                       </div>
-                      <time className="text-[11px] text-muted" dateTime={root.createdAt}>
+                      <time className="text-xs text-muted" dateTime={root.createdAt}>
                         {timeAgo(root.createdAt)}
                       </time>
                     </div>
