@@ -42,7 +42,7 @@ export const canvasLamportTsSchema = z.object({
 
 /**
  * Every canvas field that may travel over the wire. `@collabdocs/crdt` owns the matching
- * `CANVAS_FIELDS` list; a unit test in apps/web asserts the two never drift apart.
+ * `CANVAS_FIELDS` list; a unit test in apps/gateway asserts the two never drift apart.
  */
 export const CANVAS_OP_FIELDS = [
   'kind',

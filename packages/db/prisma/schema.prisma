@@ -6,7 +6,7 @@ generator client {
 datasource db {
   provider   = "postgresql"
   url        = env("DATABASE_URL")
-  extensions = [citext, pgcrypto]
+  extensions = [citext, pgcrypto, vector]
 }
 
 model User {
@@ -113,6 +113,8 @@ model Document {
   versions    DocVersion[]
   comments    Comment[]
   assets      Asset[]
+  chunks      DocChunk[]
+  searchIndex DocIndex?
 
   @@index([workspaceId], map: "documents_workspace_idx")
   @@index([search], type: Gin, map: "documents_search_gin_idx")
@@ -219,4 +221,28 @@ model Asset {
 
   @@index([docId], map: "assets_doc_idx")
   @@map("assets")
+}
+
+model DocChunk {
+  id        BigInt                     @id @default(autoincrement())
+  docId     String                     @map("doc_id") @db.Uuid
+  position  Int
+  content   String
+  embedding Unsupported("vector(768)")
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@index([docId], map: "doc_chunks_doc_idx")
+  @@map("doc_chunks")
+}
+
+/// Which text of a document has been embedded, so only changed documents are re-indexed.
+model DocIndex {
+  docId       String   @id @map("doc_id") @db.Uuid
+  contentHash String   @map("content_hash")
+  indexedAt   DateTime @default(now()) @map("indexed_at") @db.Timestamptz(6)
+
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@map("doc_index")
 }

@@ -165,9 +165,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
           <OtpInput value={otpCode} onChange={setOtpCode} disabled={submitting} />
 
           <div className="flex items-center justify-between text-xs text-muted">
-            <span>
-              {expiresIn > 0 ? `Expires in ${formatTimer(expiresIn)}` : 'Code expired'}
-            </span>
+            <span>{expiresIn > 0 ? `Expires in ${formatTimer(expiresIn)}` : 'Code expired'}</span>
             <button
               type="button"
               onClick={() => void onResendOtp()}
@@ -216,13 +214,14 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
             void runAndRedirect(() => loginWithGoogle(credential));
           }}
           onError={(msg) => setError(msg)}
+          footer={
+            <div className="my-6 flex items-center gap-3 text-xs text-faint">
+              <div className="h-px flex-1 bg-line" />
+              <span>or continue with email</span>
+              <div className="h-px flex-1 bg-line" />
+            </div>
+          }
         />
-      </div>
-
-      <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-wider text-faint">
-        <div className="h-px flex-1 bg-line" />
-        <span>or continue with email</span>
-        <div className="h-px flex-1 bg-line" />
       </div>
 
       <form onSubmit={onSubmit} className="space-y-5" noValidate={false}>

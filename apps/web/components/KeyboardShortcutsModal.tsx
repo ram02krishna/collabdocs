@@ -53,7 +53,7 @@ export function KeyboardShortcutsModal({
       <div className="space-y-5">
         {SHORTCUT_GROUPS.map((group) => (
           <div key={group.title}>
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
               {group.title}
             </div>
             <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">

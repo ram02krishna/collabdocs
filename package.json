@@ -2,13 +2,15 @@
   "name": "collabdocs",
   "version": "0.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "UNLICENSED",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "pnpm -r --parallel dev",
     "build": "pnpm -r --if-present build",
+    "ai": "node scripts/ai.mjs",
+    "test": "tsx --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

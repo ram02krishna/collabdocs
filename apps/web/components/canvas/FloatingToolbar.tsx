@@ -55,7 +55,7 @@ export function FloatingToolbar({
               <span
                 aria-hidden
                 className={cn(
-                  'pointer-events-none absolute bottom-0.5 right-1 text-[9px] font-semibold leading-none',
+                  'pointer-events-none absolute bottom-0.5 right-1 text-xs font-semibold leading-none',
                   active ? 'text-brand-fg/80' : 'text-faint',
                 )}
               >
@@ -79,7 +79,7 @@ export function FloatingToolbar({
         <span
           aria-hidden
           className={cn(
-            'pointer-events-none absolute bottom-0.5 right-1 text-[9px] font-semibold leading-none',
+            'pointer-events-none absolute bottom-0.5 right-1 text-xs font-semibold leading-none',
             toolLocked ? 'text-brand-ink/80' : 'text-faint',
           )}
         >

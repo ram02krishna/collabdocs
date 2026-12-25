@@ -56,7 +56,7 @@ export function OutlineSidebar({
           <ListTree className="h-4 w-4 text-brand-ink" />
           <span>Outline</span>
           {(headings?.length ?? 0) > 0 ? (
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-muted">
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-muted">
               {headings?.length}
             </span>
           ) : null}

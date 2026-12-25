@@ -2,14 +2,17 @@ import http from 'node:http';
 import { Registry, collectDefaultMetrics } from 'prom-client';
 import { createDb } from '@collabdocs/db';
 import { createLogger } from '@collabdocs/shared';
+import { loadDotEnv } from '@collabdocs/shared/env';
 import {
   cleanupExpiredTokensAndLinks,
   createCompactionMetrics,
   runCompactionPass,
 } from './compactor.js';
 import { loadWorkerConfig } from './config.js';
+import { runIndexPass } from './indexer.js';
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const config = loadWorkerConfig();
   const logger = createLogger({
     service: 'worker',
@@ -59,6 +62,10 @@ async function main(): Promise<void> {
         logger,
         metrics,
       });
+      if (config.AI_SERVICE_URL && config.AI_INTERNAL_SECRET) {
+        const service = { url: config.AI_SERVICE_URL, secret: config.AI_INTERNAL_SECRET };
+        await runIndexPass(dbClient.db, service, logger);
+      }
       passCount += 1;
       if (passCount % 20 === 0) {
         await cleanupExpiredTokensAndLinks(dbClient.db);

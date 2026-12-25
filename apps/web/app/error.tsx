@@ -15,7 +15,7 @@ export default function GlobalError({ reset }: { reset: () => void }) {
       <button
         type="button"
         onClick={reset}
-        className="mt-6 inline-flex h-11 items-center rounded-xl bg-brand px-5 text-sm font-medium text-brand-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(var(--shadow)/0.18)] transition hover:brightness-110 active:scale-[0.98]"
+        className="mt-6 inline-flex h-11 items-center rounded-xl bg-brand px-5 text-sm font-medium text-brand-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(var(--shadow)/0.18)] hover:brightness-110"
       >
         Try again
       </button>

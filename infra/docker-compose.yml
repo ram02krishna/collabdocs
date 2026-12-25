@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-collabdocs}
@@ -75,6 +75,8 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       WS_PUBLIC_URL: ${WS_PUBLIC_URL:-ws://localhost:8080/ws}
       GATEWAY_INTERNAL_URL: http://gateway-1:4001
+      AI_SERVICE_URL: http://ai:8000
+      AI_INTERNAL_SECRET: ${AI_INTERNAL_SECRET:-dev-ai-internal-secret-change-me}
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
       S3_BUCKET: ${S3_BUCKET:-collabdocs-assets}
@@ -106,6 +108,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  ai:
+    build:
+      context: ..
+      dockerfile: apps/ai/Dockerfile
+    restart: unless-stopped
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      AI_INTERNAL_SECRET: ${AI_INTERNAL_SECRET:-dev-ai-internal-secret-change-me}
 
   gateway-1:
     build:
@@ -206,6 +219,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-collabdocs}:${POSTGRES_PASSWORD:-collabdocs_dev_password}@postgres:5432/${POSTGRES_DB:-collabdocs}
       WORKER_INTERVAL_MS: ${WORKER_INTERVAL_MS:-30000}
       WORKER_METRICS_PORT: 9092
+      AI_SERVICE_URL: http://ai:8000
+      AI_INTERNAL_SECRET: ${AI_INTERNAL_SECRET:-dev-ai-internal-secret-change-me}
     depends_on:
       postgres:
         condition: service_healthy

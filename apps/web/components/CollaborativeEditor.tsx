@@ -27,6 +27,8 @@ import {
   Share2,
   ShieldAlert,
   X,
+  Sparkles,
+  Wand2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WS_CLOSE_CODE, canCommentRole, canEditRole, type Role } from '@collabdocs/shared';
@@ -56,6 +58,8 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { OutlineSidebar } from './OutlineSidebar';
 import { ShareDialog } from './ShareDialog';
 import { SlashMenu } from './SlashMenu';
+import { SummaryDialog } from './SummaryDialog';
+import { WritingAssistant } from './WritingAssistant';
 import { useToast } from './ToastProvider';
 import { TopBarActionsPortal } from './TopBar';
 import { Avatar, Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from './ui';
@@ -148,6 +152,8 @@ function EditorSession({
   const [commentRefreshSignal, setCommentRefreshSignal] = useState(0);
   const commentsRef = useRef<ApiComment[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [slashState, setSlashState] = useState<SlashMenuState>({
@@ -703,7 +709,7 @@ function EditorSession({
                   }
                   aria-label={isSelf ? `${u.name} (you)` : `Follow ${u.name}`}
                   className={cn(
-                    'rounded-full transition hover:z-10 hover:-translate-y-0.5 disabled:cursor-default disabled:hover:translate-y-0',
+                    'rounded-full hover:z-10 disabled:cursor-default',
                     isFollowing && 'z-10 ring-2 ring-brand',
                   )}
                 >
@@ -732,6 +738,14 @@ function EditorSession({
                 </MenuItem>
               </MenuContent>
             </Menu>
+            {canEdit ? (
+              <IconButton label="Edit selection with AI" onClick={() => setAssistantOpen(true)}>
+                <Wand2 className="h-4 w-4" />
+              </IconButton>
+            ) : null}
+            <IconButton label="Summarize with AI" onClick={() => setSummaryOpen(true)}>
+              <Sparkles className="h-4 w-4" />
+            </IconButton>
             <IconButton
               label="Outline"
               active={outlineOpen}
@@ -872,6 +886,10 @@ function EditorSession({
         open={historyOpen}
         onOpenChange={setHistoryOpen}
       />
+      {assistantOpen && editor ? (
+        <WritingAssistant docId={docId} editor={editor} onClose={() => setAssistantOpen(false)} />
+      ) : null}
+      <SummaryDialog docId={docId} open={summaryOpen} onOpenChange={setSummaryOpen} />
       <ShareDialog docId={docId} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   );

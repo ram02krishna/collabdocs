@@ -250,7 +250,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
                         onDragStart={(e) => dragStart(e, DND_ASSET, asset.id)}
                         onClick={() => props.onInsertAsset(asset.id)}
                         className={cn(
-                          'group flex w-full cursor-grab flex-col items-center rounded-xl bg-subtle p-2 transition-all hover:bg-brand-soft hover:shadow-card active:cursor-grabbing active:scale-95 disabled:cursor-not-allowed disabled:opacity-50',
+                          'group flex w-full cursor-grab flex-col items-center rounded-xl bg-subtle p-2 transition-colors hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50',
                           iconsView ? 'aspect-square justify-center' : 'gap-1.5',
                         )}
                       >
@@ -258,7 +258,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
                           <Preview cacheKey={asset.id} specs={asset.make()} />
                         </span>
                         {!iconsView ? (
-                          <span className="w-full truncate text-center text-[11px] font-medium text-muted group-hover:text-brand-ink">
+                          <span className="w-full truncate text-center text-xs font-medium text-muted group-hover:text-brand-ink">
                             {asset.label}
                           </span>
                         ) : null}
@@ -284,7 +284,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
                   onDragStart={(e) => dragStart(e, DND_TEMPLATE, t.id)}
                   onClick={() => props.onInsertTemplate(t.id)}
                   aria-label={`Insert template ${t.label}`}
-                  className="group w-full cursor-grab overflow-hidden rounded-2xl bg-subtle text-left transition-all hover:bg-brand-soft hover:shadow-lift active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group w-full cursor-grab overflow-hidden rounded-2xl bg-subtle text-left transition-colors hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="block h-28 w-full p-3">
                     <Preview cacheKey={`tpl-${t.id}`} specs={t.make()} />

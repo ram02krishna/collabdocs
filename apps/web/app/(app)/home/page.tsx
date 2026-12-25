@@ -1,6 +1,15 @@
 'use client';
 
-import { FileText, LayoutGrid, Plus, Users } from 'lucide-react';
+import {
+  FileText,
+  LayoutGrid,
+  Plus,
+  Sparkles,
+  Users,
+  FileUp,
+  MessageSquare,
+  Settings,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/AuthProvider';
@@ -23,7 +32,7 @@ function hash(id: string): number {
 }
 
 const CANVAS_THEMES = [
-  { fill: '#ede9fe', stroke: '#8b5cf6', bar: '#a78bfa' },
+  { fill: '#e0e7ff', stroke: '#8b5cf6', bar: '#a78bfa' },
   { fill: '#dbeafe', stroke: '#3b82f6', bar: '#60a5fa' },
   { fill: '#d1fae5', stroke: '#10b981', bar: '#34d399' },
   { fill: '#fef3c7', stroke: '#f59e0b', bar: '#fbbf24' },
@@ -253,10 +262,10 @@ function DocCard({ doc, index = 0 }: { doc: ApiDocument; index?: number }) {
         animationDelay: `${Math.min(index, 7) * 35}ms`,
         animationFillMode: 'both',
       }}
-      className="group flex animate-slide-up flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-200 hover:-translate-y-1 hover:border-brand hover:shadow-lift"
+      className="group flex flex-col overflow-hidden rounded-3xl border border-line/80 bg-surface shadow-card transition-colors hover:border-brand-line hover:shadow-float focus-visible:outline-none"
     >
-      <div className="h-40 overflow-hidden border-b border-line">
-        <div className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]">
+      <div className="h-40 overflow-hidden border-b border-line/80">
+        <div className="h-full w-full">
           {isCanvas ? <CanvasArt id={doc.id} /> : <DocArt id={doc.id} />}
         </div>
       </div>
@@ -291,6 +300,22 @@ function CardGridSkeleton() {
 }
 
 const GRID = 'grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+
+const QUICK_ACTIONS = [
+  {
+    href: '/ask',
+    icon: MessageSquare,
+    title: 'Ask CollabDocs AI',
+    text: 'Find answers in your documents',
+  },
+  {
+    href: '/import',
+    icon: FileUp,
+    title: 'Import a PDF',
+    text: 'Turn it into an editable document',
+  },
+  { href: '/settings', icon: Settings, title: 'Your account', text: 'Profile and password' },
+];
 
 export default function HomePage() {
   const { user } = useAuth();
@@ -337,22 +362,31 @@ export default function HomePage() {
   const firstName = user?.name.split(' ')[0] ?? '';
 
   return (
-    <div className="mx-auto w-full max-w-6xl animate-fade-in px-4 py-8 sm:px-8 sm:py-12">
-      <div className="rounded-3xl bg-brand p-5 text-brand-fg sm:p-10">
-        <p className="text-sm font-medium opacity-90">{activeWorkspace?.name ?? 'Workspace'}</p>
-        <h1 className="mt-2 break-words text-3xl font-extrabold tracking-[-0.03em] sm:text-5xl">
+    <div className="mx-auto w-full max-w-7xl animate-fade-in px-4 py-6 sm:px-8 sm:py-10">
+      <div className="dot-grid relative isolate overflow-hidden rounded-3xl border border-brand-line/60 bg-surface p-5 shadow-float sm:p-10">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-16 -top-24 -z-10 h-72 w-72 rounded-full bg-brand/10 blur-3xl"
+        />
+        <p className="inline-flex items-center gap-2 rounded-full border border-brand-line/70 bg-brand-soft/70 px-3 py-1 text-sm font-semibold text-brand-ink">
+          <Sparkles className="h-4 w-4" aria-hidden />
+          {activeWorkspace?.name ?? 'Workspace'}
+        </p>
+        <h1 className="mt-4 break-words text-3xl font-extrabold tracking-[-0.04em] sm:text-5xl">
           {firstName ? `Welcome back, ${firstName}` : 'Your documents'}
         </h1>
-        <p className="mt-3 opacity-90">Pick up where you left off, or start something new.</p>
+        <p className="mt-3 max-w-xl text-base leading-relaxed text-muted sm:text-lg">
+          Pick up where you left off, or start something new.
+        </p>
         <form
           onSubmit={(e) => void create('doc', e)}
-          className="mt-7 flex flex-col gap-3 rounded-2xl bg-surface p-2.5 text-fg shadow-lift sm:flex-row sm:items-center sm:pl-5"
+          className="mt-7 flex flex-col gap-3 rounded-2xl border border-line-strong/80 bg-surface/90 p-2.5 text-fg shadow-lift backdrop-blur sm:flex-row sm:items-center sm:pl-5"
         >
           <Input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             maxLength={200}
-            placeholder="Give your new document or canvas a name…"
+            placeholder="Name your new item…"
             aria-label="New document title"
             className="h-11 border-transparent bg-transparent px-0 text-base shadow-none hover:border-transparent focus:border-transparent focus:shadow-none"
           />
@@ -380,24 +414,64 @@ export default function HomePage() {
         </form>
       </div>
 
-      <dl className="my-8 grid grid-cols-3 divide-x divide-line border-y border-line py-5">
+      <dl className="my-6 grid grid-cols-3 gap-2 sm:my-8 sm:gap-4">
         {[
-          ['Documents', documents.filter((d) => d.type === 'doc').length],
-          ['Canvases', documents.filter((d) => d.type === 'canvas').length],
-          ['Shared with me', sharedDocuments.length],
-        ].map(([label, count]) => (
-          <div key={label} className="flex flex-col-reverse px-3 first:pl-0 sm:px-6">
-            <dt className="text-xs text-muted sm:text-sm">{label}</dt>
-            <dd className="text-3xl font-bold text-brand-ink">{documentsLoading ? '–' : count}</dd>
+          {
+            label: 'Documents',
+            count: documents.filter((d) => d.type === 'doc').length,
+            icon: FileText,
+          },
+          {
+            label: 'Canvases',
+            count: documents.filter((d) => d.type === 'canvas').length,
+            icon: LayoutGrid,
+          },
+          { label: 'Shared with me', count: sharedDocuments.length, icon: Users },
+        ].map(({ label, count, icon: Icon }, index) => (
+          <div
+            key={label}
+            style={{ animationDelay: `${index * 55}ms`, animationFillMode: 'both' }}
+            className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4 rounded-2xl border border-line/80 bg-surface/90 p-4 shadow-card transition-colors hover:border-brand-line hover:shadow-lift sm:p-5 max-sm:p-3"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-ink">
+              <Icon className="h-5 w-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <dt className="text-xs font-medium text-muted sm:text-sm">{label}</dt>
+              <dd className="mt-0.5 text-2xl font-bold tracking-tight text-fg">
+                {documentsLoading ? '–' : count}
+              </dd>
+            </div>
           </div>
         ))}
       </dl>
 
+      <nav aria-label="Quick actions" className="mb-10 mt-6 grid gap-4 sm:grid-cols-3">
+        {QUICK_ACTIONS.map(({ href, icon: Icon, title, text }) => (
+          <Link
+            key={href}
+            href={href}
+            className="lift group flex items-start gap-3.5 rounded-2xl border border-line bg-surface p-4 shadow-card"
+          >
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-ink transition group-hover:bg-brand group-hover:text-brand-fg">
+              <Icon className="h-5 w-5" aria-hidden />
+            </span>
+            <span>
+              <span className="block font-bold">{title}</span>
+              <span className="block text-sm text-muted">{text}</span>
+            </span>
+          </Link>
+        ))}
+      </nav>
+
       <section aria-labelledby="recent-heading">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="recent-heading" className="text-2xl font-bold tracking-tight">
-            In this workspace
-          </h2>
+        <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 id="recent-heading" className="text-2xl font-bold tracking-tight">
+              In this workspace
+            </h2>
+            <p className="mt-1 text-sm text-muted">Your team's latest documents and canvases.</p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Segmented<Filter>
               label="Filter by type"

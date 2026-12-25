@@ -71,6 +71,7 @@ export type ApiVersionSummary = z.infer<typeof versionSummarySchema>;
 export const versionDetailSchema = versionSummarySchema.extend({
   stateBase64: z.string(),
   plainText: z.string(),
+  shapeCount: z.number().int().nonnegative().default(0),
 });
 export type ApiVersionDetail = z.infer<typeof versionDetailSchema>;
 
@@ -513,6 +514,42 @@ export const api = {
       },
     ),
 
+  summarizeDocument: (docId: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/summarize`, {
+      method: 'POST',
+      schema: z.object({
+        summary: z.string(),
+        keyPoints: z.array(z.string()),
+        truncated: z.boolean(),
+      }),
+    }),
+
+  askWorkspace: (question: string) =>
+    apiRequest('/api/ask', {
+      method: 'POST',
+      body: { question },
+      schema: z.object({
+        answer: z.string(),
+        sources: z.array(z.object({ docId: z.string().uuid(), title: z.string() })),
+      }),
+    }),
+
+  generateDiagram: (docId: string, prompt: string) =>
+    apiRequest(`/api/docs/${encodeURIComponent(docId)}/diagram`, {
+      method: 'POST',
+      body: { prompt },
+      schema: z.object({
+        nodes: z.array(
+          z.object({
+            id: z.string(),
+            label: z.string(),
+            kind: z.enum(['rect', 'diamond', 'ellipse']),
+          }),
+        ),
+        edges: z.array(z.object({ source: z.string(), target: z.string(), label: z.string() })),
+      }),
+    }),
+
   listPermissions: (docId: string) =>
     apiRequest(`/api/docs/${encodeURIComponent(docId)}/permissions`, {
       schema: z.object({ permissions: z.array(docPermissionSchema) }),
@@ -621,3 +658,71 @@ export const api = {
       schema: z.object({ results: z.array(searchResultSchema) }),
     }),
 };
+
+/** For bodies and replies that `apiRequest` cannot handle, with the same auth refresh. */
+async function postWithAuth(
+  path: string,
+  init: { contentType: string; body: BodyInit; signal?: AbortSignal },
+): Promise<Response> {
+  const baseUrl = getWebEnv().NEXT_PUBLIC_API_URL;
+  const send = () => {
+    const token = getAccessToken();
+    return fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': init.contentType,
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: init.body,
+      signal: init.signal,
+    });
+  };
+
+  let res = await send();
+  if (res.status === 401 && (await tryRefresh(baseUrl, fetch))) res = await send();
+  if (!res.ok) {
+    const parsed = apiErrorBodySchema.safeParse(await res.json().catch(() => null));
+    throw new ApiClientError(
+      parsed.success ? parsed.data.error.message : `Request failed (${res.status})`,
+      res.status,
+      parsed.success ? parsed.data.error.code : 'HTTP_ERROR',
+    );
+  }
+  return res;
+}
+
+export async function importPdf(workspaceId: string, file: File): Promise<string> {
+  const res = await postWithAuth(`/api/import/pdf?workspaceId=${encodeURIComponent(workspaceId)}`, {
+    contentType: 'application/pdf',
+    body: file,
+  });
+  return z.object({ docId: z.string().uuid() }).parse(await res.json()).docId;
+}
+
+export type RewriteAction = 'improve' | 'shorten' | 'expand' | 'grammar' | 'translate' | 'actions';
+
+/** Calls the rewrite endpoint and reports the text so far as each piece arrives. */
+export async function streamRewrite(
+  docId: string,
+  body: { text: string; action: RewriteAction; language?: string },
+  onText: (textSoFar: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await postWithAuth(`/api/docs/${encodeURIComponent(docId)}/rewrite`, {
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.body) throw new ApiClientError('The AI request failed', res.status, 'HTTP_ERROR');
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    text += value;
+    onText(text);
+  }
+}

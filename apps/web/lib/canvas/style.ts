@@ -20,7 +20,7 @@ export interface DrawStyle {
 }
 
 export const DEFAULT_STYLE: DrawStyle = {
-  fill: '#ede9fe',
+  fill: '#e0e7ff',
   stroke: 'auto',
   strokeWidth: 2,
   strokeStyle: 'solid',
@@ -41,7 +41,7 @@ export const FILL_SWATCHES = [
   '#f3f4f6',
   '#d1d5db',
   '#1f2937',
-  '#ede9fe',
+  '#e0e7ff',
   '#ddd6fe',
   '#dbeafe',
   '#bfdbfe',
@@ -55,7 +55,7 @@ export const FILL_SWATCHES = [
   '#fecaca',
   '#fce7f3',
   '#fbcfe8',
-  '#7059f0',
+  '#2f4de0',
   '#2563eb',
   '#059669',
   '#d97706',
@@ -65,7 +65,7 @@ export const FILL_SWATCHES = [
 export const STROKE_SWATCHES = [
   'auto',
   '#6b7280',
-  '#7059f0',
+  '#2f4de0',
   '#2563eb',
   '#0891b2',
   '#059669',
@@ -83,7 +83,7 @@ export const STROKE_WIDTHS = [
 ] as const;
 
 export const FONT_STACKS: Record<CanvasFontFamily, string> = {
-  sans: "'Figtree Variable', Figtree, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+  sans: "'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
   hand: "Kalam, 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive",
   serif: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif",
   mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
@@ -182,7 +182,7 @@ export interface ColorPair {
 
 /** Curated harmonious fill/stroke pairs for JojoPen-style random color drawing. */
 export const RANDOM_COLOR_PAIRS: readonly ColorPair[] = [
-  { fill: '#ede9fe', stroke: '#7059f0' },
+  { fill: '#e0e7ff', stroke: '#2f4de0' },
   { fill: '#dbeafe', stroke: '#2563eb' },
   { fill: '#d1fae5', stroke: '#059669' },
   { fill: '#fef9c3', stroke: '#d97706' },

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { PUBLIC_ROUTES } from './lib/site';
 
-const PUBLIC_PATHS = ['/', '/signin', '/register', '/forgot-password'];
+const PUBLIC_PATHS = PUBLIC_ROUTES;
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));

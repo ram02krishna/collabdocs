@@ -98,7 +98,7 @@ export function ThemeToggle({ className, showLabels = false }: { className?: str
           title={label}
           onClick={() => setChoice(value)}
           className={cn(
-            'inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-all',
+            'inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium',
             choice === value ? 'bg-surface text-fg shadow-card' : 'text-faint hover:text-fg',
           )}
         >

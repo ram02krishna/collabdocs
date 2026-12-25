@@ -161,7 +161,7 @@ function NumberField({
 
   return (
     <label className="group flex h-8 items-center gap-1.5 rounded-lg bg-subtle px-2 transition-shadow focus-within:bg-surface focus-within:shadow-[0_0_0_1.5px_rgb(var(--brand))]">
-      <span className="w-3 shrink-0 text-[11px] font-semibold text-faint">{label}</span>
+      <span className="w-3 shrink-0 text-xs font-semibold text-faint">{label}</span>
       <input
         value={draft}
         disabled={disabled}
@@ -185,7 +185,7 @@ function NumberField({
         }}
         className="min-w-0 flex-1 bg-transparent text-right text-xs font-medium tabular-nums focus:outline-none disabled:opacity-50"
       />
-      {suffix ? <span className="text-[11px] text-faint">{suffix}</span> : null}
+      {suffix ? <span className="text-xs text-faint">{suffix}</span> : null}
     </label>
   );
 }
@@ -266,7 +266,7 @@ function QuickColors({
           aria-pressed={c.toLowerCase() === value.toLowerCase()}
           onClick={() => onChange(c)}
           className={cn(
-            'flex h-[26px] w-[26px] items-center justify-center rounded-full transition-transform hover:scale-110 disabled:opacity-50',
+            'flex h-[26px] w-[26px] items-center justify-center rounded-full disabled:opacity-50',
             c.toLowerCase() === value.toLowerCase() &&
               'ring-2 ring-brand ring-offset-2 ring-offset-surface',
           )}
@@ -392,7 +392,7 @@ export function PropertiesPanel({
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold">{title}</h2>
           {!selection ? (
-            <p className="-mt-0.5 truncate text-[11px] text-faint">Style for new shapes</p>
+            <p className="-mt-0.5 truncate text-xs text-faint">Style for new shapes</p>
           ) : null}
         </div>
         <IconButton label="Hide properties" size="sm" onClick={onClose}>
@@ -498,7 +498,7 @@ export function PropertiesPanel({
               label="Fill"
               value={v.fill}
               onChange={(fill) => onChange({ fill })}
-              quick={['transparent', '#ffffff', '#ede9fe', '#dbeafe', '#d1fae5', '#fef08a']}
+              quick={['transparent', '#ffffff', '#e0e7ff', '#dbeafe', '#d1fae5', '#fef08a']}
               all={FILL_SWATCHES}
               disabled={disabled}
             />
@@ -522,7 +522,7 @@ export function PropertiesPanel({
               label="Stroke"
               value={v.stroke}
               onChange={(stroke) => onChange({ stroke })}
-              quick={['auto', '#7059f0', '#2563eb', '#059669', '#d97706', '#dc2626']}
+              quick={['auto', '#2f4de0', '#2563eb', '#059669', '#d97706', '#dc2626']}
               all={STROKE_SWATCHES}
               disabled={disabled}
             />
@@ -739,7 +739,7 @@ export function PropertiesPanel({
           <Section title="Canvas">
             <div className="space-y-3">
               <div>
-                <div className="mb-1.5 text-[11px] font-medium text-muted">Board style</div>
+                <div className="mb-1.5 text-xs font-medium text-muted">Board style</div>
                 <Segmented<BoardMode>
                   label="Board style"
                   className="w-full"

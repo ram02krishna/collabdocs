@@ -7,23 +7,23 @@
  * Light is the primary theme: white surfaces, cool-gray structure, one violet accent.
  */
 :root {
-  --bg: 248 249 252;
+  --bg: 244 246 250;
   --surface: 255 255 255;
-  --subtle: 242 244 248;
-  --hover: 235 237 244;
-  --line: 229 232 240;
-  --line-strong: 207 211 224;
-  --fg: 20 22 33;
-  --muted: 94 99 118;
-  --faint: 106 111 131;
+  --subtle: 237 240 247;
+  --hover: 228 233 243;
+  --line: 223 228 239;
+  --line-strong: 196 204 222;
+  --fg: 14 20 36;
+  --muted: 82 92 116;
+  --faint: 98 108 132;
   --canvas: 255 255 255;
-  --dot: 206 210 224;
+  --dot: 196 204 224;
   --shadow: 18 22 44;
-  --brand: 108 82 238;
+  --brand: 47 77 224;
   --brand-fg: 255 255 255;
-  --brand-soft: 241 238 255;
-  --brand-ink: 84 60 208;
-  --brand-line: 214 206 252;
+  --brand-soft: 234 238 255;
+  --brand-ink: 35 58 180;
+  --brand-line: 196 206 250;
   --danger: 220 38 38;
   --danger-solid: 220 38 38;
   --danger-soft: 254 240 240;
@@ -35,23 +35,23 @@
 }
 
 .dark {
-  --bg: 15 16 21;
-  --surface: 22 24 31;
-  --subtle: 30 33 43;
-  --hover: 38 41 54;
-  --line: 40 44 58;
-  --line-strong: 58 63 82;
-  --fg: 241 243 249;
-  --muted: 161 166 186;
-  --faint: 138 144 165;
-  --canvas: 18 19 24;
-  --dot: 48 52 68;
+  --bg: 11 15 26;
+  --surface: 18 24 38;
+  --subtle: 25 32 49;
+  --hover: 33 42 63;
+  --line: 35 44 65;
+  --line-strong: 55 67 96;
+  --fg: 236 240 250;
+  --muted: 160 171 196;
+  --faint: 137 148 175;
+  --canvas: 14 19 31;
+  --dot: 43 54 80;
   --shadow: 4 5 10;
-  --brand: 147 130 255;
-  --brand-fg: 17 13 42;
-  --brand-soft: 37 33 69;
-  --brand-ink: 198 189 255;
-  --brand-line: 70 62 128;
+  --brand: 133 158 255;
+  --brand-fg: 10 16 40;
+  --brand-soft: 30 41 82;
+  --brand-ink: 188 201 255;
+  --brand-line: 58 76 148;
   --danger: 248 113 113;
   --danger-solid: 220 38 38;
   --danger-soft: 60 25 29;
@@ -69,11 +69,11 @@
   }
   body {
     @apply bg-bg font-sans text-fg antialiased;
-    font-feature-settings: 'cv11', 'ss01';
   }
   h1,
   h2,
   h3 {
+    @apply font-display;
     text-wrap: balance;
   }
   ::selection {
@@ -93,6 +93,19 @@
 }
 
 @layer components {
+  .app-shell,
+  .marketing-shell {
+    background-color: rgb(var(--bg));
+    background-image:
+      radial-gradient(ellipse 48% 38% at 100% 0%, rgb(var(--brand) / 0.1), transparent 72%),
+      radial-gradient(ellipse 38% 32% at 0% 100%, rgb(var(--brand) / 0.05), transparent 76%);
+  }
+
+  /* The canvas dot grid, used as the brand's one decorative surface. */
+  .dot-grid {
+    background-image: radial-gradient(circle at center, rgb(var(--dot)) 1px, transparent 1.6px);
+    background-size: 22px 22px;
+  }
   /* Native range inputs, styled to match the properties panel. */
   .range {
     @apply h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-strong/60;
@@ -135,6 +148,7 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
@@ -158,7 +172,7 @@
 
 /* ---------- Editor ---------- */
 .collab-editor .tiptap {
-  @apply min-h-[320px] text-[1.0625rem] leading-[1.8] outline-none;
+  @apply min-h-[320px] text-[1.125rem] leading-[1.75] outline-none;
 }
 /* The caret already shows focus; the global ring would box the whole page. */
 .collab-editor .tiptap:focus-visible {
@@ -172,10 +186,10 @@
   @apply pointer-events-none float-left h-0 text-faint;
 }
 .collab-editor .tiptap h1 {
-  @apply mb-2 mt-9 text-[1.875rem] font-bold leading-tight tracking-tight;
+  @apply mb-3 mt-10 text-[2.125rem] font-bold leading-tight tracking-tight;
 }
 .collab-editor .tiptap h2 {
-  @apply mb-2 mt-8 text-2xl font-semibold leading-snug tracking-tight;
+  @apply mb-2 mt-9 text-2xl font-bold leading-snug tracking-tight;
 }
 .collab-editor .tiptap h3 {
   @apply mb-1 mt-6 text-xl font-semibold;
@@ -224,7 +238,9 @@
   word-spacing: normal;
   word-break: normal;
   overflow-x: auto;
-  font-feature-settings: 'liga' 0, 'calt' 0;
+  font-feature-settings:
+    'liga' 0,
+    'calt' 0;
   scrollbar-color: #45475a transparent;
 }
 .collab-editor .tiptap .collab-code-block pre.collab-code-pre code {
@@ -348,5 +364,62 @@
   }
   main {
     overflow: visible !important;
+  }
+}
+
+/* Motion and polish. Reduced-motion rules above still apply. */
+::selection {
+  background: rgb(var(--brand) / 0.25);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line-strong)) transparent;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+/* Opacity only here: a transform would disturb canvas measurements. */
+#main-content > * {
+  animation: fade 0.3s ease-out backwards;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.marketing-shell main h1,
+.page-header {
+  animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+@supports (animation-timeline: view()) {
+  .marketing-shell main section {
+    animation: rise linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 35%;
+  }
+}
+
+.page-header {
+  @apply rounded-2xl border border-line bg-surface p-6 shadow-card;
+  background-image: linear-gradient(120deg, rgb(var(--brand) / 0.1), transparent 55%);
+}
+.lift {
+  @apply transition duration-200 hover:-translate-y-1 hover:border-brand hover:shadow-lift;
+}
+#main-content a:focus-visible {
+  outline: 2px solid rgb(var(--brand));
+  outline-offset: 2px;
+}
+
+/* iOS zooms the page when a focused field is under 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }

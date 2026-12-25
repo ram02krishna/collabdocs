@@ -4,6 +4,7 @@ import { boxFromWorldPoints, unionRects, type Vec } from './geometry';
 import { ICON_NAMES } from './icons';
 import type { ShapeVariant } from './shapePaths';
 import { DEFAULT_STYLE } from './style';
+import { LINE_HEIGHT, TEXT_PADDING } from './textMetrics';
 
 /** Specs are laid out around (0, 0); `placeSpecs` moves the group to where it is dropped. */
 export type LibrarySpec = ShapeSpec & Required<Pick<ShapeSpec, 'x' | 'y' | 'width' | 'height'>>;
@@ -51,11 +52,11 @@ const shape = (
   ...opts,
 });
 
-const rect = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
+export const rect = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
   shape('rect', x, y, w, h, { radius: 10, text, ...o });
-const ellipse = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
+export const ellipse = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
   shape('ellipse', x, y, w, h, { text, ...o });
-const diamond = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
+export const diamond = (x: number, y: number, w: number, h: number, text = '', o: Opts = {}) =>
   shape('diamond', x, y, w, h, { text, ...o });
 const sticky = (x: number, y: number, text: string, fill = '#fef08a', o: Opts = {}) =>
   shape('sticky', x, y, 170, 140, {
@@ -67,8 +68,18 @@ const sticky = (x: number, y: number, text: string, fill = '#fef08a', o: Opts = 
     textAlign: 'left',
     ...o,
   });
-const text = (x: number, y: number, w: number, h: number, value: string, o: Opts = {}) =>
-  shape('text', x, y, w, h, {
+/** Height a text box needs so no line is cut off. The line wrapping is estimated. */
+export function textHeight(value: string, width: number, fontSize: number): number {
+  const perLine = Math.max(1, Math.floor((width - TEXT_PADDING * 2) / (fontSize * 0.55)));
+  const lines = value
+    .split('\n')
+    .reduce((total, line) => total + Math.max(1, Math.ceil(line.length / perLine)), 0);
+  return Math.ceil(lines * fontSize * LINE_HEIGHT + TEXT_PADDING * 2);
+}
+
+/** `h` is the smallest height wanted; the box grows when the text needs more. */
+export const text = (x: number, y: number, w: number, h: number, value: string, o: Opts = {}) =>
+  shape('text', x, y, w, Math.max(h, textHeight(value, w, o.fontSize ?? 20)), {
     fill: 'transparent',
     text: value,
     textAlign: 'left',
@@ -79,7 +90,7 @@ const variant = (v: ShapeVariant, x: number, y: number, w: number, h: number, o:
   shape('shape', x, y, w, h, { src: v, ...o });
 
 /** Straight segments through the given world points. */
-function polyline(kind: 'line' | 'arrow', pts: Vec[], o: Opts = {}): LibrarySpec {
+export function polyline(kind: 'line' | 'arrow', pts: Vec[], o: Opts = {}): LibrarySpec {
   const box = boxFromWorldPoints(pts);
   return shape(kind, box.x, box.y, box.width, box.height, {
     fill: 'transparent',
@@ -349,7 +360,7 @@ function flowchart(): LibrarySpec[] {
 
 function kanban(): LibrarySpec[] {
   const cols: Array<[string, string, string[]]> = [
-    ['To do', '#ede9fe', ['Research competitors', 'Draft outline']],
+    ['To do', '#e0e7ff', ['Research competitors', 'Draft outline']],
     ['In progress', '#dbeafe', ['Design review']],
     ['Done', '#d1fae5', ['Kick-off meeting', 'Set up repo']],
   ];
@@ -402,7 +413,7 @@ function mindMap(): LibrarySpec[] {
   );
   out.push(
     ellipse(-100, -60, 200, 120, 'Campaign plan', {
-      fill: '#7059f0',
+      fill: '#2f4de0',
       stroke: '#5b46d6',
       color: '#ffffff',
       fontSize: 20,
@@ -429,7 +440,7 @@ function swot(): LibrarySpec[] {
 
 function journey(): LibrarySpec[] {
   const steps = ['Discover', 'Sign up', 'Onboard', 'Use', 'Share'];
-  const fills = ['#ede9fe', '#dbeafe', '#d1fae5', '#fef9c3', '#fce7f3'];
+  const fills = ['#e0e7ff', '#dbeafe', '#d1fae5', '#fef9c3', '#fce7f3'];
   const out: LibrarySpec[] = [];
   steps.forEach((s, i) => {
     const x = i * 200;
@@ -468,7 +479,7 @@ function wireframe(): LibrarySpec[] {
       textAlign: 'left',
       stroke: '#d1d5db',
     }),
-    rect(20, 116, 240, 130, 'Hero image', { fill: '#ede9fe', radius: 14, strokeWidth: 1 }),
+    rect(20, 116, 240, 130, 'Hero image', { fill: '#e0e7ff', radius: 14, strokeWidth: 1 }),
     rect(20, 266, 112, 100, 'Card', {
       fill: '#f3f4f6',
       radius: 12,
@@ -495,7 +506,7 @@ function wireframe(): LibrarySpec[] {
       stroke: 'transparent',
     }),
     rect(60, 490, 160, 46, 'Get started', {
-      fill: '#7059f0',
+      fill: '#2f4de0',
       stroke: '#5b46d6',
       color: '#ffffff',
       radius: 999,
@@ -506,7 +517,7 @@ function wireframe(): LibrarySpec[] {
 function brainstorm(): LibrarySpec[] {
   return [
     ellipse(-110, -50, 220, 100, 'Big question', {
-      fill: '#7059f0',
+      fill: '#2f4de0',
       stroke: '#5b46d6',
       color: '#ffffff',
       fontSize: 20,

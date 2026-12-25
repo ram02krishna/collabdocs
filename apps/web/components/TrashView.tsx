@@ -96,7 +96,7 @@ export function TrashView() {
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl font-bold tracking-tight">Trash</h1>
+                <h1 className="text-3xl font-extrabold tracking-tight">Trash</h1>
                 {trashedDocuments.length > 0 ? (
                   <Badge tone="neutral">{trashedDocuments.length}</Badge>
                 ) : null}
@@ -150,7 +150,7 @@ export function TrashView() {
                     )}
                   >
                     <span>{label}</span>
-                    <span className={cn('text-[11px]', active ? 'text-brand-ink' : 'text-faint')}>
+                    <span className={cn('text-xs', active ? 'text-brand-ink' : 'text-faint')}>
                       {count}
                     </span>
                   </button>

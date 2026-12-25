@@ -1,6 +1,6 @@
 # CollabDocs
 
-CollabDocs is a final-year computer science project: a real-time collaborative block editor and shared canvas application built with Next.js, TipTap, Yjs, Express, WebSockets, PostgreSQL, Redis, and MinIO.
+CollabDocs is a real-time collaborative block editor and shared canvas product built with Next.js, TipTap, Yjs, Express, WebSockets, PostgreSQL, Redis, and MinIO.
 
 ## Key Features
 
@@ -14,7 +14,7 @@ CollabDocs is a final-year computer science project: a real-time collaborative b
 
 ## Routes
 
-- `/` redirects directly to `/signin`.
+- `/` is the public landing page.
 - `/home` is the signed-in workspace dashboard.
 - `/d/[id]` opens a document or canvas directly.
 - `/signin` and `/register` handle account access.
@@ -78,6 +78,26 @@ collabdocs/
    - API server: `http://localhost:4000`
    - WebSocket gateway: `ws://localhost:4001/ws`
 
+## AI summaries (optional)
+
+Set `GEMINI_API_KEY` in `.env`, then run the Python service in a second terminal:
+
+```bash
+cd apps/ai
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload --port 8000 --env-file ../../.env
+```
+
+With Docker, export `GEMINI_API_KEY` in your shell before `docker compose ... up --build`.
+
+**Ask AI** (`/ask`) answers questions from your documents (RAG). It needs Postgres with
+`pgvector`; the compose file uses `pgvector/pgvector:pg16`. The worker embeds changed documents
+when `AI_SERVICE_URL` and `AI_INTERNAL_SECRET` are set.
+
+If you have a database volume from `postgres:16-alpine`, dump it first and restore into a fresh
+volume: moving a data directory from Alpine to Debian can corrupt text indexes.
+
 ## Running Everything with Docker
 
 The compose file now also builds and runs the web app (the `NEXT_PUBLIC_*` URLs are baked in at build time, override them via environment variables):
@@ -91,7 +111,7 @@ Web: `http://localhost:3000` · API: `http://localhost:4000` · WebSocket via ng
 ## Validation
 
 ```bash
-pnpm lint && pnpm typecheck
+pnpm lint && pnpm typecheck && pnpm test   # tests need the workspace packages built
 ```
 
 GitHub Actions also builds the API, workspace packages, and web application on pushes and pull requests to `main`.
@@ -111,4 +131,4 @@ docker compose -f infra/docker-compose.yml --profile observability up -d
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+Proprietary. All rights reserved. See [LICENSE](./LICENSE).

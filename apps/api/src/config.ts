@@ -31,6 +31,9 @@ export const apiConfigSchema = z.object({
   EMAIL_FROM: z.string().default('CollabDocs <onboarding@resend.dev>'),
   REDIS_URL: z.string().optional(),
   GATEWAY_INTERNAL_URL: z.string().url().optional(),
+  /** AI features are off unless both of these are set. */
+  AI_SERVICE_URL: z.string().url().optional(),
+  AI_INTERNAL_SECRET: z.string().min(16).optional(),
   /** Apply pending SQL migrations on startup (safe with multiple replicas). */
   AUTO_MIGRATE: z.enum(['true', 'false']).default('true'),
   S3_ENDPOINT: z.string().url().default('http://localhost:9000'),

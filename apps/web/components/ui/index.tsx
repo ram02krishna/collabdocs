@@ -35,8 +35,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
 };
 const SIZES: Record<ButtonSize, string> = {
   sm: 'h-8 gap-1.5 rounded-[10px] px-3 text-[13px]',
-  md: 'h-9 gap-2 rounded-[10px] px-3.5 text-sm',
-  lg: 'h-11 gap-2 rounded-xl px-5 text-sm',
+  md: 'h-10 gap-2 rounded-[10px] px-4 text-sm',
+  lg: 'h-11 gap-2 rounded-xl px-5 text-[15px]',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -66,7 +66,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-[background,box-shadow,filter,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50',
+        'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold transition-[background,box-shadow,filter] duration-150 disabled:pointer-events-none disabled:opacity-50',
         VARIANTS[variant],
         SIZES[size],
         className,
@@ -119,7 +119,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center transition-[background,color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-40',
+        'inline-flex shrink-0 items-center justify-center transition-[background,color] duration-150 disabled:pointer-events-none disabled:opacity-40',
         ICON_SIZES[size],
         active
           ? 'bg-brand-soft text-brand-ink'
@@ -151,7 +151,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
   return (
     <kbd
       className={cn(
-        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] border border-line-strong bg-subtle px-1 font-sans text-[10px] font-semibold leading-none text-muted',
+        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] border border-line-strong bg-subtle px-1 font-sans text-xs font-semibold leading-none text-muted',
         className,
       )}
     >
@@ -183,7 +183,7 @@ export function Tip({
         >
           {label}
           {shortcut ? (
-            <span className="rounded bg-bg/15 px-1 py-px text-[10px] font-semibold opacity-80">
+            <span className="rounded bg-bg/15 px-1 py-px text-xs font-semibold opacity-80">
               {shortcut}
             </span>
           ) : null}
@@ -273,7 +273,7 @@ export const MenuItem = forwardRef<
         </span>
       ) : null}
       <span className="min-w-0 flex-1">{children}</span>
-      {shortcut ? <span className="text-[11px] font-medium text-faint">{shortcut}</span> : null}
+      {shortcut ? <span className="text-xs font-medium text-faint">{shortcut}</span> : null}
     </DropdownMenu.Item>
   );
 });
@@ -348,7 +348,7 @@ export function Select<T extends string>({
                 <span className="min-w-0">
                   <span className="block truncate">{opt.label}</span>
                   {opt.description ? (
-                    <span className="block text-[11px] font-normal text-muted">
+                    <span className="block text-xs font-normal text-muted">
                       {opt.description}
                     </span>
                   ) : null}
@@ -438,7 +438,7 @@ export function Switch({
     >
       <span
         className={cn(
-          'inline-block h-4 w-4 rounded-full bg-white shadow-card transition-transform duration-200',
+          'inline-block h-4 w-4 rounded-full bg-white shadow-card',
           checked ? 'translate-x-[18px]' : 'translate-x-0.5',
         )}
       />
@@ -478,7 +478,7 @@ export function Segmented<T extends string>({
           disabled={disabled}
           onClick={() => onChange(opt.value)}
           className={cn(
-            'flex h-7 min-w-7 flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all disabled:opacity-50',
+            'flex h-7 min-w-7 flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold disabled:opacity-50',
             value === opt.value ? 'bg-surface text-fg shadow-card' : 'text-muted hover:text-fg',
           )}
         >
@@ -526,7 +526,7 @@ export function Avatar({
   className?: string;
 }) {
   const dim =
-    size === 'sm' ? 'h-6 w-6 text-[10px]' : size === 'lg' ? 'h-10 w-10 text-sm' : 'h-8 w-8 text-xs';
+    size === 'sm' ? 'h-6 w-6 text-xs' : size === 'lg' ? 'h-10 w-10 text-sm' : 'h-8 w-8 text-xs';
   return (
     <span
       title={label ?? name}
@@ -562,7 +562,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize',
+        'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold capitalize',
         tones[tone],
         className,
       )}
@@ -584,11 +584,11 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex animate-fade-in flex-col items-center justify-center rounded-3xl border border-dashed border-line-strong bg-surface/60 px-6 py-16 text-center">
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand-ink">
+    <div className="flex animate-fade-in flex-col items-center justify-center dot-grid rounded-3xl border border-dashed border-line-strong bg-surface/60 px-6 py-16 text-center">
+      <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-soft text-brand-ink ring-8 ring-brand/5">
         {icon}
       </div>
-      <h3 className="text-base font-semibold">{title}</h3>
+      <h3 className="text-lg font-bold">{title}</h3>
       {description ? <p className="mt-1 max-w-sm text-sm text-muted">{description}</p> : null}
       {action ? <div className="mt-5">{action}</div> : null}
     </div>
@@ -599,7 +599,7 @@ export function LogoMark({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        'inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-gradient-to-br from-[#7a64f5] to-[#5b46d6] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25),0_2px_6px_rgb(91_70_214/0.35)]',
+        'inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-brand text-brand-fg',
         className,
       )}
       aria-hidden

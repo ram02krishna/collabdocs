@@ -764,10 +764,20 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         return;
       }
 
-      const { id: otpId, code } = await createOtpRecord({
-        email: normalizedEmail,
-        purpose: 'reset_password',
-      });
+      let otp: { id: string; code: string };
+      try {
+        otp = await createOtpRecord({ email: normalizedEmail, purpose: 'reset_password' });
+      } catch (err) {
+        if (!(err instanceof AppError && err.code === 'OTP_COOLDOWN')) throw err;
+        // A cooldown only happens for real accounts, so answer exactly as for an unknown one.
+        res.status(200).json({
+          ok: true,
+          expiresInSeconds: OTP_TTL_SECONDS,
+          cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+        });
+        return;
+      }
+      const { id: otpId, code } = otp;
 
       try {
         await emailService.sendPasswordResetOtpEmail({
@@ -901,10 +911,25 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       }
 
       const newHash = await argon2.hash(body.newPassword, { type: argon2.argon2id });
-      const updated = await db.user.update({
-        where: { id: user.id },
-        data: { passwordHash: newHash },
-        select: publicUserSelect,
+      const rawToken = req.cookies?.[REFRESH_COOKIE_NAME];
+      const currentHash =
+        typeof rawToken === 'string' && rawToken.length > 0 ? hashToken(rawToken) : null;
+      const updated = await db.$transaction(async (tx) => {
+        const saved = await tx.user.update({
+          where: { id: user.id },
+          data: { passwordHash: newHash },
+          select: publicUserSelect,
+        });
+        // Sign out every other session; the one making the change stays signed in.
+        await tx.refreshToken.updateMany({
+          where: {
+            userId: user.id,
+            revokedAt: null,
+            ...(currentHash ? { NOT: { tokenHash: currentHash } } : {}),
+          },
+          data: { revokedAt: new Date() },
+        });
+        return saved;
       });
 
       emailService

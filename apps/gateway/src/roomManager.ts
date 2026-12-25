@@ -25,6 +25,7 @@ import {
   WS_MESSAGE_TYPE,
   awarenessChannel,
   canEditRole,
+  parseCanvasRegister,
   canvasWireMessageSchema,
   controlChannel,
   docChannel,
@@ -355,13 +356,26 @@ export class RoomManager {
         }
       }
       if (ops.length === 0) return;
-      const frame = encodeCanvasFrame({ type: 'ops', ops });
       for (const conn of connections) {
-        if (conn === transaction.origin) continue;
-        if (conn.ws.readyState === conn.ws.OPEN) {
-          conn.ws.send(frame);
+        if (conn !== transaction.origin) sendCanvasOpsChunked(conn, ops);
+      }
+
+      // Y.Map settles concurrent writes by its own ordering, not by Lamport time. If a remote
+      // update replaced a newer register, write the newer one back (persisted and published).
+      if (transaction.origin !== 'redis') return;
+      const newer: Array<[string, string]> = [];
+      for (const [key, change] of event.changes.keys) {
+        const oldRaw = change.oldValue as string | undefined;
+        const before = parseCanvasRegister(oldRaw);
+        const after = parseCanvasRegister(canvasMap.get(key));
+        if (oldRaw && before && after && compareLamportTs(before.ts, after.ts) > 0) {
+          newer.push([key, oldRaw]);
         }
       }
+      if (newer.length === 0) return;
+      doc.transact(() => {
+        for (const [key, raw] of newer) canvasMap.set(key, raw);
+      }, 'lww-repair');
     });
 
     const room: Room = {

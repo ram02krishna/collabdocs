@@ -72,7 +72,7 @@ function ToolbarButton({ label, active, disabled, onClick, children }: ToolbarBu
         onMouseDown={(e) => e.preventDefault()}
         onClick={onClick}
         className={cn(
-          'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm transition-[background,color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-35',
+          'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm transition-[background,color] duration-150 disabled:pointer-events-none disabled:opacity-35',
           active ? 'bg-brand-soft text-brand-ink' : 'text-muted hover:bg-subtle hover:text-fg',
         )}
       >
@@ -340,7 +340,7 @@ export function EditorToolbar({
         <div
           role="toolbar"
           aria-label="Formatting toolbar"
-          className="pointer-events-auto flex max-w-full items-center gap-0.5 rounded-xl border border-line/80 bg-surface/95 px-1.5 py-1 shadow-float backdrop-blur"
+          className="pointer-events-auto flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-xl border border-line/80 bg-surface/95 px-1.5 py-1 shadow-float backdrop-blur"
         >
           <ToolbarButton
             label="Undo"
@@ -481,7 +481,7 @@ export function EditorToolbar({
             >
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-faint">
+                  <div className="mb-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-faint">
                     Text color
                   </div>
                   <div className="grid grid-cols-5 gap-1">
@@ -510,7 +510,7 @@ export function EditorToolbar({
                   </div>
                 </div>
                 <div>
-                  <div className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-faint">
+                  <div className="mb-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-faint">
                     Background color
                   </div>
                   <div className="grid grid-cols-5 gap-1">
@@ -665,9 +665,9 @@ export function EditorToolbar({
           <div
             role="group"
             aria-label="Callout style"
-            className="pointer-events-auto flex items-center gap-1 rounded-xl border border-line/80 bg-surface/95 px-2 py-1 shadow-sm backdrop-blur"
+            className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain rounded-xl border border-line/80 bg-surface/95 px-2 py-1 shadow-sm backdrop-blur"
           >
-            <span className="mr-1 text-[11px] font-medium text-muted">Callout</span>
+            <span className="mr-1 text-xs font-medium text-muted">Callout</span>
             {CALLOUT_TONES.map(({ tone, label, dot }) => (
               <button
                 key={tone}
@@ -715,9 +715,9 @@ export function EditorToolbar({
           <div
             role="group"
             aria-label="Table actions"
-            className="pointer-events-auto flex items-center gap-1 rounded-xl border border-line/80 bg-surface/95 px-2 py-1 text-xs shadow-sm backdrop-blur"
+            className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain rounded-xl border border-line/80 bg-surface/95 px-2 py-1 text-xs shadow-sm backdrop-blur"
           >
-            <span className="mr-1 text-[11px] font-medium text-muted">Table</span>
+            <span className="mr-1 text-xs font-medium text-muted">Table</span>
             {[
               ['+Row', () => run().addRowAfter().run()],
               ['−Row', () => run().deleteRow().run()],

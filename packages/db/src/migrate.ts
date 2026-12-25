@@ -15,6 +15,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_SCHEMA_PATH = path.resolve(__dirname, '../prisma/schema.prisma');
 
+/** The migration matching the schema that `db push` used to create. */
+const BASELINE_MIGRATION = '0_init';
+
 export async function runMigrations(
   databaseUrl: string,
   schemaPath: string = DEFAULT_SCHEMA_PATH,
@@ -30,16 +33,40 @@ export async function runMigrations(
     : [prismaCli, 'db', 'push', '--skip-generate', '--schema', schemaPath];
 
   const logger = createLogger({ service: 'db-migrate' });
-  await retryOnMigrationLock(
-    () =>
-      execFileAsync(process.execPath, args, {
-        env: {
-          ...process.env,
-          DATABASE_URL: databaseUrl,
-        },
-      }),
-    logger,
-  );
+  const prisma = (cliArgs: string[]) =>
+    retryOnMigrationLock(
+      () =>
+        execFileAsync(process.execPath, cliArgs, {
+          env: {
+            ...process.env,
+            DATABASE_URL: databaseUrl,
+          },
+        }),
+      logger,
+    );
+
+  try {
+    await prisma(args);
+  } catch (err) {
+    // P3005: tables exist but there is no migration history, i.e. an earlier `db push` database.
+    if (!hasMigrations || !isUnbaselined(err)) throw err;
+    logger.warn({ migration: BASELINE_MIGRATION }, 'Existing schema found; recording baseline');
+    await prisma([
+      prismaCli,
+      'migrate',
+      'resolve',
+      '--applied',
+      BASELINE_MIGRATION,
+      '--schema',
+      schemaPath,
+    ]);
+    await prisma(args);
+  }
+}
+
+function isUnbaselined(err: unknown): boolean {
+  const { stdout = '', stderr = '' } = err as { stdout?: string; stderr?: string };
+  return `${stdout}${stderr}`.includes('P3005');
 }
 
 async function main(): Promise<void> {

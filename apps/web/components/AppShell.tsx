@@ -15,9 +15,11 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   Users,
   X,
+  FileUp,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -123,7 +125,7 @@ interface SidebarProps {
 function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="mb-1 flex items-center justify-between px-2">
-      <span className="text-[11px] font-semibold tracking-wide text-faint">{children}</span>
+      <span className="text-xs font-semibold tracking-wide text-faint">{children}</span>
       {action}
     </div>
   );
@@ -322,7 +324,10 @@ function SidebarContent({
   return (
     <div className="flex h-full w-[272px] flex-col">
       <div className="flex h-14 shrink-0 items-center px-4">
-        <Link href="/home" className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
+        <Link
+          href="/"
+          className="group flex items-center gap-2.5 text-[15px] font-bold tracking-tight"
+        >
           <LogoMark />
           <span>CollabDocs</span>
         </Link>
@@ -374,7 +379,7 @@ function SidebarContent({
                 >
                   <span
                     aria-hidden
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#7a64f5] to-[#5b46d6] text-xs font-bold text-white shadow-sm"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg shadow-sm"
                   >
                     {(activeWorkspace?.name ?? 'W').charAt(0).toUpperCase()}
                   </span>
@@ -382,7 +387,7 @@ function SidebarContent({
                     <span className="block truncate text-sm font-semibold leading-tight text-fg">
                       {activeWorkspace?.name ?? 'Select workspace'}
                     </span>
-                    <span className="block truncate text-[11px] capitalize leading-tight text-muted">
+                    <span className="block truncate text-xs capitalize leading-tight text-muted">
                       {activeWorkspace?.role ?? 'member'}
                     </span>
                   </span>
@@ -406,7 +411,7 @@ function SidebarContent({
                         >
                           <span
                             aria-hidden
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle text-[11px] font-bold text-muted"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle text-xs font-bold text-muted"
                           >
                             {(editingWsName.trim() || ws.name).charAt(0).toUpperCase()}
                           </span>
@@ -463,7 +468,7 @@ function SidebarContent({
                               className={cn(
                                 'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
                                 selected
-                                  ? 'bg-gradient-to-br from-[#7a64f5] to-[#5b46d6] text-white shadow-sm'
+                                  ? 'bg-brand text-brand-fg shadow-sm'
                                   : 'bg-subtle text-muted',
                               )}
                             >
@@ -473,7 +478,7 @@ function SidebarContent({
                               <span className="block truncate text-sm leading-tight">
                                 {ws.name}
                               </span>
-                              <span className="block truncate text-[11px] font-normal capitalize leading-tight text-muted">
+                              <span className="block truncate text-xs font-normal capitalize leading-tight text-muted">
                                 {ws.role}
                               </span>
                             </span>
@@ -623,6 +628,30 @@ function SidebarContent({
 
       <div className="shrink-0 border-t border-line p-2.5">
         <Link
+          href="/ask"
+          className={cn(
+            'flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm transition',
+            pathname === '/ask'
+              ? 'bg-brand-soft font-medium text-brand-ink'
+              : 'text-muted hover:bg-subtle hover:text-fg',
+          )}
+        >
+          <Sparkles className="h-4 w-4 shrink-0" />
+          <span className="flex-1 text-left">CollabDocs AI</span>
+        </Link>
+        <Link
+          href="/import"
+          className={cn(
+            'flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm transition',
+            pathname === '/import'
+              ? 'bg-brand-soft font-medium text-brand-ink'
+              : 'text-muted hover:bg-subtle hover:text-fg',
+          )}
+        >
+          <FileUp className="h-4 w-4 shrink-0" />
+          <span className="flex-1 text-left">Import PDF</span>
+        </Link>
+        <Link
           href="/trash"
           className={cn(
             'flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-sm transition',
@@ -636,10 +665,8 @@ function SidebarContent({
           {trashedDocuments.length > 0 ? (
             <span
               className={cn(
-                'rounded-full px-2 py-0.5 text-[11px] font-semibold',
-                pathname === '/trash'
-                  ? 'bg-surface/80 text-brand-ink'
-                  : 'bg-subtle text-fg',
+                'rounded-full px-2 py-0.5 text-xs font-semibold',
+                pathname === '/trash' ? 'bg-surface/80 text-brand-ink' : 'bg-subtle text-fg',
               )}
             >
               {trashedDocuments.length}
@@ -782,12 +809,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ShellContext.Provider value={shellContext}>
-      <div className="flex h-screen overflow-hidden bg-bg">
+      <div className="app-shell flex h-screen overflow-hidden">
         <aside
           aria-label="Sidebar"
           aria-hidden={!inlineSidebar}
           className={cn(
-            'hidden shrink-0 overflow-hidden border-r border-line bg-surface transition-[width] duration-200 ease-out lg:block',
+            'hidden shrink-0 overflow-hidden border-r border-line/80 bg-surface/85 backdrop-blur-xl transition-[width] duration-200 ease-out lg:block',
             inlineSidebar ? 'w-[272px]' : 'w-0 border-r-0',
           )}
           {...(!inlineSidebar ? { inert: true } : {})}
@@ -808,7 +835,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               tabIndex={-1}
               onOpenAutoFocus={(e) => e.preventDefault()}
               className={cn(
-                'fixed inset-y-0 left-0 z-50 w-[82vw] max-w-[272px] animate-slide-in-left bg-surface shadow-pop focus:outline-none',
+                'fixed inset-y-0 left-0 z-50 w-[82vw] max-w-[272px] animate-slide-in-left border-r border-line/80 bg-surface/95 shadow-pop backdrop-blur-xl focus:outline-none',
                 !focusMode && 'lg:hidden',
               )}
             >
@@ -819,7 +846,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Dialog.Root>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3 sm:px-4">
+          <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line/80 bg-surface/85 px-3 shadow-[0_1px_0_rgb(var(--line)/0.25)] backdrop-blur-xl sm:px-4">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <IconButton
                 label={inlineSidebar ? 'Collapse sidebar' : 'Open sidebar'}
@@ -828,11 +855,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <PanelLeft className="h-[18px] w-[18px]" />
               </IconButton>
-              {!inlineSidebar ? (
-                <Link href="/home" aria-label="CollabDocs home" className="hidden shrink-0 sm:block">
-                  <LogoMark className="h-7 w-7 rounded-lg" />
-                </Link>
-              ) : null}
+              <Link
+                href="/"
+                aria-label="CollabDocs landing page"
+                className={cn('shrink-0', inlineSidebar && 'lg:hidden')}
+              >
+                <LogoMark className="h-7 w-7 rounded-lg" />
+              </Link>
               <Link
                 href="/home"
                 className="hidden max-w-[9rem] shrink-0 truncate rounded-lg px-1.5 py-1 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-fg xl:block"
@@ -853,50 +882,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Kbd className="shrink-0">Ctrl K</Kbd>
             </button>
 
-            <div className="flex min-w-fit flex-1 shrink-0 items-center justify-end gap-2">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
               <IconButton label="Search" className="lg:hidden" onClick={() => setSearchOpen(true)}>
                 <Search className="h-[18px] w-[18px]" />
               </IconButton>
-              <div id={TOPBAR_ACTIONS_ID} className="flex shrink-0 items-center" />
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={!activeWorkspace}
-                    icon={<Plus className="h-3.5 w-3.5" />}
-                    aria-label="Create new"
-                  >
-                    <span className="max-sm:sr-only">New</span>
-                  </Button>
-                </MenuTrigger>
-                <MenuContent align="end" className="min-w-[200px]">
-                  <MenuItem
-                    icon={<FileText className="h-4 w-4" />}
-                    onSelect={() => {
-                      setNewDocTitle('');
-                      setNewDocType('doc');
-                    }}
-                  >
-                    New document
-                  </MenuItem>
-                  <MenuItem
-                    icon={<LayoutGrid className="h-4 w-4" />}
-                    onSelect={() => {
-                      setNewDocTitle('');
-                      setNewDocType('canvas');
-                    }}
-                  >
-                    New canvas
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
+              <div
+                id={TOPBAR_ACTIONS_ID}
+                className="flex min-w-0 flex-1 items-center overflow-x-auto overscroll-x-contain"
+              />
               <Menu>
                 <MenuTrigger asChild>
                   <button
                     type="button"
                     aria-label="User menu"
-                    className="rounded-full transition-transform hover:scale-105 active:scale-95"
+                    className="shrink-0 rounded-full"
                   >
                     <Avatar name={user?.name ?? 'Account'} size="md" />
                   </button>

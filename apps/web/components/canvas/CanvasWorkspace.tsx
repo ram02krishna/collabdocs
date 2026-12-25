@@ -6,6 +6,7 @@ import {
   CloudOff,
   Contrast,
   Download,
+  History,
   Keyboard,
   LayoutTemplate,
   Loader2,
@@ -94,6 +95,9 @@ import type {
   ShapeSpec,
 } from '@/lib/collab/canvasClient';
 import type { CollabStatus } from '@/lib/collab/provider';
+import { DiagramDialog } from '../DiagramDialog';
+import { HistoryDrawer } from '../HistoryDrawer';
+import { buildDiagram } from '@/lib/canvas/diagram';
 import { ShareDialog } from '../ShareDialog';
 import { useTheme } from '../ThemeProvider';
 import { useToast } from '../ToastProvider';
@@ -280,6 +284,8 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const [hoverCursor, setHoverCursor] = useState('default');
   const [dropActive, setDropActive] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [diagramOpen, setDiagramOpen] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [histVersion, setHistVersion] = useState(0);
 
@@ -1355,7 +1361,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
               kind: 'rect',
               ...box,
               fill: 'transparent',
-              stroke: '#7059f0',
+              stroke: '#2f4de0',
               strokeWidth: 1.5,
               strokeStyle: 'dashed',
               radius: 4,
@@ -2563,11 +2569,26 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
               />
             ))}
             {overflowUsers > 0 ? (
-              <span className="z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-[10px] font-semibold text-muted ring-2 ring-surface">
+              <span className="z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-xs font-semibold text-muted ring-2 ring-surface">
                 +{overflowUsers}
               </span>
             ) : null}
           </div>
+          {canEdit ? (
+            <IconButton label="Draw with AI" size="sm" onClick={() => setDiagramOpen(true)}>
+              <Sparkles className="h-4 w-4" />
+            </IconButton>
+          ) : null}
+          {revokedReason === null ? (
+            <IconButton
+              label="Version history"
+              size="sm"
+              active={historyOpen}
+              onClick={() => setHistoryOpen((value) => !value)}
+            >
+              <History className="h-4 w-4" />
+            </IconButton>
+          ) : null}
           {effectiveRole === 'owner' && revokedReason === null ? (
             <Button
               size="sm"
@@ -2581,6 +2602,18 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         </div>
       </TopBarActionsPortal>
 
+      <DiagramDialog
+        docId={docId}
+        open={diagramOpen}
+        onOpenChange={setDiagramOpen}
+        onDiagram={(data) => insertSpecs('AI diagram', buildDiagram(data))}
+      />
+      <HistoryDrawer
+        docId={docId}
+        canEdit={canEdit}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+      />
       <ShareDialog docId={docId} open={shareOpen} onOpenChange={setShareOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </RenderEnvContext.Provider>

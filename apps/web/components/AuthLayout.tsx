@@ -37,7 +37,7 @@ function Cursor({ color, name, className }: { color: string; name: string; class
         <path d="M1.5 1.5 L1.5 17 L6 13 L9 20 L12 18.8 L9 12.2 L15.5 12.2 Z" />
       </svg>
       <span
-        className="ml-3.5 -mt-0.5 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white"
+        className="ml-3.5 -mt-0.5 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold text-white"
         style={{ backgroundColor: color }}
       >
         {name}
@@ -73,7 +73,7 @@ export function CanvasPreview() {
           width="132"
           height="84"
           rx="12"
-          fill="#ede9fe"
+          fill="#e0e7ff"
           stroke="rgb(var(--fg))"
           strokeWidth="2"
         />
@@ -147,7 +147,7 @@ export function CanvasPreview() {
         />
       </svg>
       <Cursor
-        color="#7059f0"
+        color="#2f4de0"
         name="Maya"
         className="absolute left-[29%] top-[188px] animate-float"
       />
@@ -164,17 +164,17 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <main className="grid min-h-screen bg-surface lg:grid-cols-[1.05fr_1fr]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-bg p-12 lg:flex">
-        <div className="pointer-events-none absolute -left-32 -top-32 h-[420px] w-[420px] rounded-full bg-brand/10 blur-3xl" />
+        <div aria-hidden className="dot-grid pointer-events-none absolute inset-0 opacity-60" />
         <Link
-          href="/signin"
+          href="/"
           className="relative flex w-fit items-center gap-2.5 text-lg font-bold tracking-tight rounded-lg"
         >
           <LogoMark /> CollabDocs
         </Link>
 
         <div className="relative space-y-10">
-          <h2 className="max-w-md text-[40px] font-bold leading-[1.1] tracking-tight">
-            Write, plan and sketch together, <span className="text-brand">live.</span>
+          <h2 className="max-w-lg text-[46px] font-extrabold leading-[1.05] tracking-[-0.035em]">
+            Write, plan and sketch together, live.
           </h2>
           <CanvasPreview />
         </div>
@@ -198,7 +198,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         </div>
         <div className="w-full max-w-sm animate-slide-up">
           <Link
-            href="/signin"
+            href="/"
             className="mb-10 flex w-fit items-center gap-2.5 text-lg font-bold tracking-tight lg:hidden rounded-lg"
           >
             <LogoMark /> CollabDocs
