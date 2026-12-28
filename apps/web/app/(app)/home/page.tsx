@@ -11,7 +11,7 @@ import {
   Settings,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useDeferredValue, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import { Badge, Button, EmptyState, Input, Segmented } from '@/components/ui';
 import { useWorkspace } from '@/components/WorkspaceProvider';
@@ -317,10 +317,29 @@ const QUICK_ACTIONS = [
   { href: '/settings', icon: Settings, title: 'Your account', text: 'Profile and password' },
 ];
 
+function selectDocs(docs: ApiDocument[], filter: Filter, sort: SortKey, query: string) {
+  const q = query.trim().toLocaleLowerCase();
+  return docs
+    .filter((d) => filter === 'all' || d.type === filter)
+    .filter((d) => d.title.toLocaleLowerCase().includes(q))
+    .sort((a, b) =>
+      sort === 'name'
+        ? a.title.localeCompare(b.title)
+        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+}
+
 export default function HomePage() {
   const { user } = useAuth();
-  const { activeWorkspace, documents, documentsLoading, sharedDocuments, createDocument } =
-    useWorkspace();
+  const {
+    activeWorkspace,
+    documents,
+    documentsLoading,
+    sharedDocuments,
+    createDocument,
+    documentsError,
+    retryDocuments,
+  } = useWorkspace();
   const [title, setTitle] = useState('');
   const [creating, setCreating] = useState<'doc' | 'canvas' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -342,22 +361,17 @@ export default function HomePage() {
     }
   }
 
-  const visible = useMemo(() => {
-    const filtered = documents.filter((d) => filter === 'all' || d.type === filter);
-    return [...filtered].sort((a, b) =>
-      sort === 'name'
-        ? a.title.localeCompare(b.title)
-        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-    );
-  }, [documents, filter, sort]);
-  const visibleShared = useMemo(() => {
-    const filtered = sharedDocuments.filter((d) => filter === 'all' || d.type === filter);
-    return [...filtered].sort((a, b) =>
-      sort === 'name'
-        ? a.title.localeCompare(b.title)
-        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-    );
-  }, [sharedDocuments, filter, sort]);
+  const [query, setQuery] = useState('');
+  // Keeps typing responsive with a long list.
+  const deferredQuery = useDeferredValue(query);
+  const visible = useMemo(
+    () => selectDocs(documents, filter, sort, deferredQuery),
+    [documents, filter, sort, deferredQuery],
+  );
+  const visibleShared = useMemo(
+    () => selectDocs(sharedDocuments, filter, sort, deferredQuery),
+    [sharedDocuments, filter, sort, deferredQuery],
+  );
 
   const firstName = user?.name.split(' ')[0] ?? '';
 
@@ -473,7 +487,17 @@ export default function HomePage() {
             <p className="mt-1 text-sm text-muted">Your team's latest documents and canvases.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+              placeholder="Filter by title"
+              aria-label="Filter documents by title"
+              className="w-full sm:w-56"
+            />
             <Segmented<Filter>
+              className="inline-grid h-10 w-full auto-cols-fr grid-flow-col sm:w-auto [&>button]:h-full"
               label="Filter by type"
               value={filter}
               onChange={setFilter}
@@ -484,6 +508,7 @@ export default function HomePage() {
               ]}
             />
             <Segmented<SortKey>
+              className="inline-grid h-10 w-full auto-cols-fr grid-flow-col sm:w-auto [&>button]:h-full"
               label="Sort documents"
               value={sort}
               onChange={setSort}
@@ -496,6 +521,17 @@ export default function HomePage() {
         </div>
         {documentsLoading ? (
           <CardGridSkeleton />
+        ) : documentsError ? (
+          <div role="alert">
+            <EmptyState
+              icon={<FileText className="h-6 w-6" />}
+              title="Couldn’t load your documents"
+              description="Check your connection and try again. Nothing has been deleted."
+            />
+            <div className="mt-4 flex justify-center">
+              <Button onClick={retryDocuments}>Try again</Button>
+            </div>
+          </div>
         ) : visible.length > 0 ? (
           <div className={GRID}>
             {visible.map((doc, i) => (
@@ -512,11 +548,17 @@ export default function HomePage() {
               )
             }
             title={
-              documents.length === 0
-                ? 'No documents yet'
-                : `No ${filter === 'canvas' ? 'canvases' : 'documents'} here`
+              query
+                ? 'No matching titles'
+                : documents.length === 0
+                  ? 'No documents yet'
+                  : `No ${filter === 'canvas' ? 'canvases' : 'documents'} here`
             }
-            description="Create your first document or canvas above to start collaborating."
+            description={
+              query
+                ? 'Try another word, or press Ctrl K to search inside documents.'
+                : 'Create your first document or canvas above to start collaborating.'
+            }
           />
         )}
       </section>

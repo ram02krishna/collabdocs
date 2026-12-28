@@ -20,7 +20,7 @@ export interface DrawStyle {
 }
 
 export const DEFAULT_STYLE: DrawStyle = {
-  fill: '#e0e7ff',
+  fill: 'transparent',
   stroke: 'auto',
   strokeWidth: 2,
   strokeStyle: 'solid',
@@ -226,6 +226,11 @@ export function blankShape(o: Partial<CanvasShape> & Pick<CanvasShape, 'kind'>):
     src: '',
     locked: false,
     name: '',
+    startBinding: '',
+    endBinding: '',
+    startHead: '',
+    endHead: '',
+    groupId: '',
     ...o,
   };
 }

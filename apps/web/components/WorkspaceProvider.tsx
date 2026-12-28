@@ -29,6 +29,9 @@ interface WorkspaceContextValue {
   selectWorkspace: (id: string) => void;
   documents: ApiDocument[];
   documentsLoading: boolean;
+  /** True when the list could not be loaded, so an empty list isn't mistaken for no documents. */
+  documentsError: boolean;
+  retryDocuments: () => void;
   sharedDocuments: ApiDocument[];
   trashedDocuments: ApiDocument[];
   createWorkspace: (name: string) => Promise<ApiWorkspace>;
@@ -87,7 +90,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const { data: documents = [], isLoading: documentsLoading } = useQuery({
+  const {
+    data: documents = [],
+    isLoading: documentsLoading,
+    isLoadingError: documentsError,
+    refetch: refetchDocuments,
+  } = useQuery({
     queryKey: ['documents', activeWorkspace?.id ?? 'none'],
     queryFn: async () => (await api.listDocuments(activeWorkspace?.id)).documents,
     enabled: Boolean(user && activeWorkspace),
@@ -278,6 +286,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       selectWorkspace,
       documents,
       documentsLoading,
+      documentsError,
+      retryDocuments: () => void refetchDocuments(),
       sharedDocuments,
       trashedDocuments,
       createWorkspace,
@@ -296,6 +306,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       selectWorkspace,
       documents,
       documentsLoading,
+      documentsError,
+      refetchDocuments,
       sharedDocuments,
       trashedDocuments,
       createWorkspace,

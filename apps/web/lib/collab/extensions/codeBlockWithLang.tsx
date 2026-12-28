@@ -85,10 +85,10 @@ function CodeBlockNodeView({ node, updateAttributes, deleteNode, editor, getPos 
   }
 
   return (
-    <NodeViewWrapper className="collab-code-block relative my-4 overflow-hidden rounded-xl border border-[#2d3247] bg-[#1e1e2e] shadow-sm">
+    <NodeViewWrapper className="collab-code-block relative my-4 overflow-hidden rounded-xl border border-[#31303b] bg-[#1a1a1d] shadow-sm">
       <div
         contentEditable={false}
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2d3247] bg-[#181825] px-2.5 py-1.5 sm:px-3"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-[#31303b] bg-[#232329] px-2.5 py-1.5 sm:px-3"
       >
         <Select
           size="sm"
@@ -98,7 +98,7 @@ function CodeBlockNodeView({ node, updateAttributes, deleteNode, editor, getPos 
           value={language}
           onChange={(nextLang) => updateAttributes({ language: nextLang })}
           options={CODE_LANGUAGE_OPTIONS}
-          className="h-7 min-w-[110px] border-[#313244] bg-[#1e1e2e] text-xs text-[#cdd6f4] hover:border-[#45475a] hover:bg-[#252536]"
+          className="h-7 min-w-[110px] border-[#31303b] bg-[#1a1a1d] text-xs text-[#cdd6f4] hover:border-[#464552] hover:bg-[#2a2a31]"
           menuClassName="max-h-72 min-w-[175px] overflow-y-auto"
         />
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -110,7 +110,7 @@ function CodeBlockNodeView({ node, updateAttributes, deleteNode, editor, getPos 
               title="Format code"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleFormat}
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#a6adc8] transition hover:bg-[#313244] hover:text-[#cdd6f4]"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#a6adc8] transition hover:bg-[#31303b] hover:text-[#cdd6f4]"
             >
               <AlignLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Format</span>
@@ -123,7 +123,7 @@ function CodeBlockNodeView({ node, updateAttributes, deleteNode, editor, getPos 
             title="Copy code"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void copyCode()}
-            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#a6adc8] transition hover:bg-[#313244] hover:text-[#cdd6f4]"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#a6adc8] transition hover:bg-[#31303b] hover:text-[#cdd6f4]"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 animate-pop-in text-emerald-400" />
@@ -147,7 +147,7 @@ function CodeBlockNodeView({ node, updateAttributes, deleteNode, editor, getPos 
           ) : null}
         </div>
       </div>
-      <pre className="collab-code-pre m-0 overflow-x-auto rounded-none border-0 bg-[#1e1e2e] px-4 py-3.5 font-mono text-[13.5px] leading-[1.65] text-[#d4d4d4]">
+      <pre className="collab-code-pre m-0 overflow-x-auto rounded-none border-0 bg-[#1a1a1d] px-4 py-3.5 font-mono text-[13.5px] leading-[1.65] text-[#d4d4d4]">
         <NodeViewContent<'code'> as="code" spellCheck={false} />
       </pre>
     </NodeViewWrapper>

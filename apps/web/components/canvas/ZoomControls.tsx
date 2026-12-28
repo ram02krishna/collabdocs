@@ -32,7 +32,7 @@ export function ZoomControls({
   onFitSelection: () => void;
 }) {
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-sm:bottom-[4.25rem]">
+    <div className="pointer-events-auto absolute bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-sm:bottom-[6.75rem]">
       <IconButton
         label="Undo"
         shortcut="⌘Z"

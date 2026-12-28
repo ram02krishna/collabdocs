@@ -4,6 +4,8 @@ import {
   GripVertical,
   Image as ImageIcon,
   Circle,
+  CodeXml,
+  Frame,
   Diamond,
   Lock,
   LockOpen,
@@ -35,6 +37,8 @@ const KIND_ICON: Record<CanvasShapeKind, LucideIcon> = {
   shape: Shapes,
   icon: Smile,
   image: ImageIcon,
+  frame: Frame,
+  embed: CodeXml,
 };
 
 export function layerName(shape: CanvasShape): string {

@@ -38,7 +38,7 @@ const shape = (
   y,
   width,
   height,
-  fill: DEFAULT_STYLE.fill,
+  fill: '#e0e7ff',
   stroke: DEFAULT_STYLE.stroke,
   strokeWidth: DEFAULT_STYLE.strokeWidth,
   strokeStyle: 'solid',

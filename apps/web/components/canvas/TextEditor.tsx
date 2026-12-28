@@ -33,8 +33,11 @@ export function TextEditor({
   const colors = resolveColors(shape, dark, monochrome);
   const inset = textInsets(shape);
   const z = vp.zoom;
-  const centered = CENTERED.has(shape.kind);
+  const linear = shape.kind === 'line' || shape.kind === 'arrow';
+  const centered = linear || CENTERED.has(shape.kind);
   const multiline = shape.kind === 'text' || shape.kind === 'sticky';
+
+  const autoWidth = linear || (shape.kind === 'text' && shape.src === 'auto');
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -85,6 +88,7 @@ export function TextEditor({
           ref={ref}
           value={value}
           rows={1}
+          wrap={autoWidth ? 'off' : 'soft'}
           spellCheck={false}
           aria-label="Text content"
           onChange={(e) => onChange(e.target.value)}
@@ -109,9 +113,10 @@ export function TextEditor({
             fontFamily: FONT_STACKS[shape.fontFamily],
             fontWeight: shape.fontFamily === 'sans' ? 500 : 400,
             lineHeight: LINE_HEIGHT,
-            textAlign: shape.textAlign,
+            textAlign: linear ? 'center' : shape.textAlign,
             color: colors.text,
             caretColor: 'rgb(var(--brand))',
+            whiteSpace: autoWidth ? 'pre' : undefined,
           }}
         />
       </div>

@@ -1,5 +1,10 @@
 import {
   Diamond,
+  Frame,
+  CodeXml,
+  Shapes,
+  PaintBucket,
+  Lasso,
   Eraser,
   Hand,
   ImagePlus,
@@ -11,6 +16,7 @@ import {
   StickyNote,
   Type,
   Slash,
+  Wand2,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -26,7 +32,13 @@ export type Tool =
   | 'text'
   | 'sticky'
   | 'image'
-  | 'eraser';
+  | 'eraser'
+  | 'laser'
+  | 'frame'
+  | 'embed'
+  | 'magic'
+  | 'bucket'
+  | 'lasso';
 
 export interface ToolDef {
   id: Tool;
@@ -35,6 +47,8 @@ export interface ToolDef {
   Icon: LucideIcon;
   /** Tools that create or change content are unavailable to viewers. */
   edits: boolean;
+  /** Listed in the "More tools" menu instead of the main bar. */
+  more?: boolean;
 }
 
 export const TOOLS: ToolDef[] = [
@@ -48,11 +62,20 @@ export const TOOLS: ToolDef[] = [
   { id: 'draw', label: 'Pencil', key: 'P', Icon: Pencil, edits: true },
   { id: 'text', label: 'Text', key: 'T', Icon: Type, edits: true },
   { id: 'sticky', label: 'Sticky note', key: 'S', Icon: StickyNote, edits: true },
-  { id: 'image', label: 'Image', key: 'I', Icon: ImagePlus, edits: true },
   { id: 'eraser', label: 'Eraser', key: 'E', Icon: Eraser, edits: true },
+  { id: 'image', label: 'Insert image', key: '9', Icon: ImagePlus, edits: true, more: true },
+  { id: 'frame', label: 'Frame tool', key: 'F', Icon: Frame, edits: true, more: true },
+  { id: 'embed', label: 'Web embed', key: '', Icon: CodeXml, edits: true, more: true },
+  { id: 'magic', label: 'Draw to shape', key: 'Shift+X', Icon: Shapes, edits: true, more: true },
+  { id: 'laser', label: 'Laser pointer', key: 'K', Icon: Wand2, edits: false, more: true },
+  { id: 'bucket', label: 'Bucket fill', key: 'B', Icon: PaintBucket, edits: true, more: true },
+  { id: 'lasso', label: 'Lasso selection', key: '', Icon: Lasso, edits: false, more: true },
 ];
 
-export const TOOL_BY_KEY = new Map(TOOLS.map((t) => [t.key.toLowerCase(), t.id]));
+export const TOOL_BY_KEY = new Map<string, Tool>([
+  ...TOOLS.map((t) => [t.key.toLowerCase(), t.id] as const),
+  ['i', 'image'],
+]);
 
 export type BoardMode = 'clean' | 'sketch' | 'chalkboard';
 

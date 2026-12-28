@@ -9,7 +9,9 @@ export type CanvasShapeKind =
   | 'draw'
   | 'shape'
   | 'icon'
-  | 'image';
+  | 'image'
+  | 'frame'
+  | 'embed';
 
 export type CanvasStrokeStyle = 'solid' | 'dashed' | 'dotted';
 export type CanvasTextAlign = 'left' | 'center' | 'right';
@@ -54,6 +56,14 @@ export interface CanvasShape {
   locked: boolean;
   /** Optional layer name shown in the layers panel. */
   name: string;
+  /** `<shapeId>|<side|auto>` for a connected arrow end, or ''. */
+  startBinding: string;
+  endBinding: string;
+  /** `none|arrow|triangle|dot` for lines and arrows; '' means the kind's default. */
+  startHead: string;
+  endHead: string;
+  /** Elements sharing a non-empty id are selected and moved together. */
+  groupId: string;
 }
 
 export type CanvasField = Exclude<keyof CanvasShape, 'id'>;
@@ -97,6 +107,11 @@ export const CANVAS_FIELDS: readonly CanvasField[] = [
   'src',
   'locked',
   'name',
+  'startBinding',
+  'endBinding',
+  'startHead',
+  'endHead',
+  'groupId',
 ];
 
 export type CanvasShapeInit = Pick<CanvasShape, 'id' | 'kind' | 'zIndex'> &
@@ -310,6 +325,11 @@ export class CanvasDoc {
         src: str(s.src, ''),
         locked: s.locked === true,
         name: str(s.name, ''),
+        startBinding: str(s.startBinding, ''),
+        endBinding: str(s.endBinding, ''),
+        startHead: str(s.startHead, ''),
+        endHead: str(s.endHead, ''),
+        groupId: str(s.groupId, ''),
       });
     }
 

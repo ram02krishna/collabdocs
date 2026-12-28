@@ -1,4 +1,5 @@
 import * as decoding from 'lib0/decoding';
+import { bindingTarget, resolveConnectors } from '@/lib/canvas/connectors';
 import * as encoding from 'lib0/encoding';
 import {
   Awareness,
@@ -35,10 +36,14 @@ export interface CanvasPresenceUser {
   cursor?: { x: number; y: number } | null;
   /** Ids of the shapes this collaborator currently has selected. */
   selection?: string[];
+  /** Id of the laser stroke being drawn, if any. */
+  laser?: number | null;
 }
 
 /** A shape to create. The client assigns the id (unless given) and a z-index above everything. */
-export type ShapeSpec = Omit<CanvasShapeInit, 'id' | 'zIndex'> & { id?: string };
+export type ShapeSpec = (Omit<CanvasShapeInit, 'id' | 'zIndex'> & { id?: string }) & {
+  sourceId?: string;
+};
 
 /** Smaller than the gateway's 2000-op frame limit, so big templates never get dropped. */
 const OPS_PER_FRAME = 1200;
@@ -173,6 +178,7 @@ export class CanvasCollabClient {
         user?: { id?: string; name?: string; color?: string };
         pointer?: { x: number; y: number } | null;
         selection?: unknown;
+        laser?: unknown;
       };
       if (!typed.user?.name) continue;
       users.push({
@@ -181,6 +187,7 @@ export class CanvasCollabClient {
         name: typed.user.name,
         color: typed.user.color ?? colorForUserId(typed.user.id ?? String(clientId)),
         cursor: typed.pointer ?? null,
+        laser: typeof typed.laser === 'number' ? typed.laser : null,
         selection: Array.isArray(typed.selection)
           ? typed.selection.filter((id): id is string => typeof id === 'string').slice(0, 200)
           : [],
@@ -190,11 +197,15 @@ export class CanvasCollabClient {
   }
 
   getShapes(): CanvasShape[] {
-    return this.canvasDoc.getShapes();
+    return resolveConnectors(this.canvasDoc.getShapes());
   }
 
   setPointer(point: { x: number; y: number } | null): void {
     this.awareness.setLocalStateField('pointer', point);
+  }
+
+  setLaser(stroke: number | null): void {
+    this.awareness.setLocalStateField('laser', stroke);
   }
 
   setSelection(ids: string[]): void {
@@ -204,7 +215,7 @@ export class CanvasCollabClient {
   private sendOps(ops: CanvasOp[]): void {
     if (ops.length === 0) return;
     this.persistLocalCache();
-    this.emit('shapes', this.canvasDoc.getShapes());
+    this.emit('shapes', this.getShapes());
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     for (let i = 0; i < ops.length; i += OPS_PER_FRAME) {
@@ -230,8 +241,25 @@ export class CanvasCollabClient {
     const keys = generateNKeysBetween(lastZ, null, specs.length);
     const ops: CanvasOp[] = [];
     const ids: string[] = [];
-    specs.forEach((spec, i) => {
-      const id = spec.id ?? newShapeId();
+    const newIds = specs.map((spec) => spec.id ?? newShapeId());
+    const copies = new Map(specs.map((spec, i) => [spec.sourceId, newIds[i]!]));
+    // A copied arrow follows the copied element; if that wasn't copied, the end is left free.
+    const remap = (binding = '') => {
+      const [target, side] = binding.split('|');
+      const next = copies.get(target!);
+      return next ? `${next}|${side}` : '';
+    };
+    const groups = new Map<string, string>();
+    specs.forEach(({ sourceId, ...spec }, i) => {
+      const id = newIds[i]!;
+      if (spec.groupId) {
+        if (!groups.has(spec.groupId)) groups.set(spec.groupId, newShapeId());
+        spec.groupId = groups.get(spec.groupId)!;
+      }
+      if (sourceId) {
+        spec.startBinding = remap(spec.startBinding);
+        spec.endBinding = remap(spec.endBinding);
+      }
       ids.push(id);
       ops.push(...this.canvasDoc.createShape({ ...spec, id, zIndex: keys[i]! }));
     });
@@ -251,11 +279,29 @@ export class CanvasCollabClient {
     this.sendOps(ops);
   }
 
+  /** Freezes arrows bound to elements about to be deleted where they are now. */
+  private detachFrom(ids: string[]): void {
+    const gone = new Set(ids);
+    const items = this.getShapes().flatMap((s) => {
+      const start = gone.has(bindingTarget(s.startBinding));
+      const end = gone.has(bindingTarget(s.endBinding));
+      if (gone.has(s.id) || (!start && !end)) return [];
+      const { x, y, width, height, points } = s;
+      const patch: CanvasShapePatch = { x, y, width, height, points };
+      if (start) patch.startBinding = '';
+      if (end) patch.endBinding = '';
+      return [{ id: s.id, patch }];
+    });
+    if (items.length > 0) this.updateShapes(items);
+  }
+
   deleteShape(shapeId: string): void {
+    this.detachFrom([shapeId]);
     this.sendOps(this.canvasDoc.deleteShape(shapeId));
   }
 
   deleteShapes(ids: string[]): void {
+    this.detachFrom(ids);
     const ops: CanvasOp[] = [];
     for (const id of ids) ops.push(...this.canvasDoc.deleteShape(id));
     this.sendOps(ops);
@@ -436,7 +482,7 @@ export class CanvasCollabClient {
             const changed = this.canvasDoc.applyOps(parsed.ops);
             if (changed.length > 0) {
               this.persistLocalCache();
-              this.emit('shapes', this.canvasDoc.getShapes());
+              this.emit('shapes', this.getShapes());
             }
           }
         } else if (msgType === WS_MESSAGE_TYPE.AWARENESS) {

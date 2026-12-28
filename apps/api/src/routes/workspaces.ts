@@ -274,9 +274,13 @@ export function createWorkspacesRouter(
         await assertNotLastOwner(id, 'Cannot remove the last workspace owner');
       }
 
-      await db.workspaceMember.delete({
-        where: { workspaceId_userId: { workspaceId: id, userId } },
-      });
+      // Also drop direct grants and redeemed share links, or the person would keep access.
+      await db.$transaction([
+        db.docPermission.deleteMany({ where: { userId, document: { workspaceId: id } } }),
+        db.workspaceMember.delete({
+          where: { workspaceId_userId: { workspaceId: id, userId } },
+        }),
+      ]);
 
       await notifyMembershipChange(id, userId);
       res.status(204).send();

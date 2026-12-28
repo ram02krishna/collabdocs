@@ -35,18 +35,18 @@
 }
 
 .dark {
-  --bg: 11 15 26;
-  --surface: 18 24 38;
-  --subtle: 25 32 49;
-  --hover: 33 42 63;
-  --line: 35 44 65;
-  --line-strong: 55 67 96;
-  --fg: 236 240 250;
-  --muted: 160 171 196;
-  --faint: 137 148 175;
-  --canvas: 14 19 31;
-  --dot: 43 54 80;
-  --shadow: 4 5 10;
+  --bg: 18 18 18;
+  --surface: 35 35 41;
+  --subtle: 42 42 49;
+  --hover: 49 48 59;
+  --line: 49 48 59;
+  --line-strong: 70 69 82;
+  --fg: 236 236 240;
+  --muted: 170 170 182;
+  --faint: 145 145 158;
+  --canvas: 18 18 18;
+  --dot: 48 48 54;
+  --shadow: 0 0 0;
   --brand: 133 158 255;
   --brand-fg: 10 16 40;
   --brand-soft: 30 41 82;

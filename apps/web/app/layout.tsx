@@ -11,6 +11,12 @@ import './globals.css';
 export const metadata: Metadata = {
   title: { default: 'CollabDocs', template: '%s · CollabDocs' },
   description: 'Real-time collaborative documents and canvases',
+  openGraph: {
+    type: 'website',
+    siteName: 'CollabDocs',
+    title: 'CollabDocs',
+    description: 'Real-time collaborative documents and canvases',
+  },
 };
 
 export const viewport: Viewport = {
@@ -18,7 +24,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#121826' },
+    { media: '(prefers-color-scheme: dark)', color: '#121212' },
   ],
 };
 

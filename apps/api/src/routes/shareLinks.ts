@@ -9,6 +9,7 @@ import {
   type Role,
 } from '@collabdocs/shared';
 import { asyncHandler } from '../lib/asyncHandler.js';
+import { grantFromLink } from '../lib/linkGrants.js';
 import { hashToken } from '../lib/tokens.js';
 import { getAuthUser } from '../middleware/auth.js';
 import { validateParams } from '../middleware/validate.js';
@@ -65,14 +66,20 @@ export function createShareLinksRouter(
         existingRole && hasAtLeastRole(existingRole, linkRole) ? existingRole : linkRole;
 
       if (!existingRole || !hasAtLeastRole(existingRole, linkRole)) {
+        const existing = await db.docPermission.findUnique({
+          where: { docId_userId: { docId: link.docId, userId: user.id } },
+          select: { role: true, shareLinkId: true, roleBeforeLink: true },
+        });
+        const grant = grantFromLink(existing, { id: link.id, role: linkRole });
+
         await db.docPermission.upsert({
           where: { docId_userId: { docId: link.docId, userId: user.id } },
           create: {
             docId: link.docId,
             userId: user.id,
-            role: linkRole,
+            ...grant,
           },
-          update: { role: linkRole },
+          update: grant,
         });
 
         await publishControlEvent(pubsub, {

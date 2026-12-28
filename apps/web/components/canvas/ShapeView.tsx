@@ -4,9 +4,11 @@ import { ImageOff } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { CanvasShape } from '@collabdocs/crdt';
 import { api } from '@/lib/api';
-import { localPoints, smoothPath, type Vec } from '@/lib/canvas/geometry';
+import { localPoints, smoothPath, type Vec, pathMiddle, pathPoints } from '@/lib/canvas/geometry';
 import { iconFromSrc } from '@/lib/canvas/icons';
+import { SKETCHABLE, SketchBody } from './SketchBody';
 import { isShapeVariant, variantPath } from '@/lib/canvas/shapePaths';
+import { isClosedPath, parseEmbed } from '@/lib/canvas/tools';
 import { dashArray, FONT_STACKS, resolveColors } from '@/lib/canvas/style';
 import { LINE_HEIGHT, TEXT_PADDING } from '@/lib/canvas/textMetrics';
 import type { BoardMode } from './types';
@@ -83,6 +85,17 @@ export const CENTERED = new Set<CanvasShape['kind']>(['rect', 'ellipse', 'diamon
 export function textInsets(shape: CanvasShape): { x: number; y: number; w: number; h: number } {
   const { width: w, height: h, kind, src } = shape;
   const p = TEXT_PADDING;
+  // A line's label sits halfway along its path.
+  if (kind === 'line' || kind === 'arrow') {
+    const c = pathMiddle(pathPoints(src, localPoints(shape)));
+    const lines = shape.text.split('\n');
+    const longest = Math.max(...lines.map((line) => line.length));
+    const lw = Math.max(40, longest * shape.fontSize * 0.62 + p);
+    const lh = lines.length * shape.fontSize * LINE_HEIGHT;
+    return { x: c.x - lw / 2, y: c.y - lh / 2, w: lw, h: lh };
+  }
+  // A frame's name sits above its top edge.
+  if (kind === 'frame') return { x: 0, y: -24, w: Math.max(w, 80), h: 22 };
   if (kind === 'ellipse') {
     const ix = Math.max(p, w * 0.14);
     const iy = Math.max(p * 0.6, h * 0.1);
@@ -104,8 +117,18 @@ export function textInsets(shape: CanvasShape): { x: number; y: number; w: numbe
   return { x: p, y: p, w: w - p * 2, h: h - p * 2 };
 }
 
-function ArrowHead({ pts, width, color }: { pts: Vec[]; width: number; color: string }) {
-  if (pts.length < 2) return null;
+function ArrowHead({
+  pts,
+  width,
+  color,
+  variant,
+}: {
+  pts: Vec[];
+  width: number;
+  color: string;
+  variant: string;
+}) {
+  if (pts.length < 2 || variant === 'none') return null;
   const tip = pts[pts.length - 1]!;
   let from = pts[pts.length - 2]!;
   // Skip coincident trailing points so the direction is well defined.
@@ -113,6 +136,7 @@ function ArrowHead({ pts, width, color }: { pts: Vec[]; width: number; color: st
     from = pts[i]!;
   }
   const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+  if (variant === 'dot') return <circle cx={tip.x} cy={tip.y} r={3 + width} fill={color} />;
   const size = 9 + width * 2.6;
   const spread = (28 * Math.PI) / 180;
   const a = {
@@ -125,8 +149,8 @@ function ArrowHead({ pts, width, color }: { pts: Vec[]; width: number; color: st
   };
   return (
     <path
-      d={`M ${a.x} ${a.y} L ${tip.x} ${tip.y} L ${b.x} ${b.y}`}
-      fill="none"
+      d={`M ${a.x} ${a.y} L ${tip.x} ${tip.y} L ${b.x} ${b.y}${variant === 'triangle' ? ' Z' : ''}`}
+      fill={variant === 'triangle' ? color : 'none'}
       stroke={color}
       strokeWidth={width}
       strokeLinecap="round"
@@ -161,7 +185,7 @@ function ImageBody({ shape, stroke }: { shape: CanvasShape; stroke: string }) {
             width={shape.width}
             height={shape.height}
             rx={r}
-            fill={env.dark ? '#262633' : '#eeeef4'}
+            fill={env.dark ? '#232329' : '#eeeef4'}
           />
           {failed ? (
             <foreignObject width={shape.width} height={shape.height}>
@@ -182,6 +206,48 @@ function ImageBody({ shape, stroke }: { shape: CanvasShape; stroke: string }) {
           strokeWidth={shape.strokeWidth}
         />
       ) : null}
+    </>
+  );
+}
+
+function linearPoints(shape: CanvasShape): Vec[] {
+  const pts = localPoints(shape);
+  if (pts.length >= 2 || shape.kind === 'draw') return pts;
+  return [
+    { x: 0, y: shape.height / 2 },
+    { x: shape.width, y: shape.height / 2 },
+  ];
+}
+
+const linearPath = (shape: CanvasShape) => pathPoints(shape.src, linearPoints(shape));
+
+/** Hides the stretch of line behind its label. */
+function LabelGap({ shape }: { shape: CanvasShape }) {
+  const label = textInsets(shape);
+  const everywhere = { x: -1e5, y: -1e5, width: 2e5, height: 2e5 };
+  return (
+    <mask id={`label-gap-${shape.id}`} maskUnits="userSpaceOnUse" {...everywhere}>
+      <rect {...everywhere} fill="#fff" />
+      <rect x={label.x} y={label.y} width={label.w} height={label.h} rx={4} fill="#000" />
+    </mask>
+  );
+}
+
+function Heads({ shape, path, color }: { shape: CanvasShape; path: Vec[]; color: string }) {
+  return (
+    <>
+      <ArrowHead
+        pts={path}
+        width={shape.strokeWidth}
+        color={color}
+        variant={shape.endHead || (shape.kind === 'arrow' ? 'arrow' : 'none')}
+      />
+      <ArrowHead
+        pts={[...path].reverse()}
+        width={shape.strokeWidth}
+        color={color}
+        variant={shape.startHead || 'none'}
+      />
     </>
   );
 }
@@ -213,9 +279,11 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
   const hasLabel =
     !hideText &&
     shape.text !== '' &&
-    !isLinearKind(shape.kind) &&
+    shape.kind !== 'draw' &&
     shape.kind !== 'icon' &&
-    shape.kind !== 'image';
+    shape.kind !== 'image' &&
+    shape.kind !== 'frame' &&
+    shape.kind !== 'embed';
 
   let body: ReactNode;
   switch (shape.kind) {
@@ -282,21 +350,53 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
       );
       break;
     }
+    case 'frame':
+      body = (
+        <>
+          <rect width={w} height={h} rx={radius} {...paint} strokeOpacity={0.45} />
+          {!hideText ? (
+            <text x={2} y={-8} fontSize={14} fontWeight={600} fill={colors.text} opacity={0.65}>
+              {shape.text || 'Frame'}
+            </text>
+          ) : null}
+        </>
+      );
+      break;
+    case 'embed': {
+      const info = parseEmbed(shape.src);
+      const ink = effectiveDark ? '#ecebf5' : '#1f1f2e';
+      body = (
+        <>
+          <rect
+            width={w}
+            height={h}
+            rx={8}
+            fill={effectiveDark ? '#232329' : '#f3f4f8'}
+            stroke={ink}
+            strokeOpacity={0.25}
+          />
+          <svg width={w} height={h} fill={ink} textAnchor="middle">
+            <text x="50%" y="46%" fontSize={16} fontWeight={600}>
+              {info?.host ?? 'Invalid link'}
+            </text>
+            <text x="50%" y="46%" dy={24} fontSize={12} opacity={0.65}>
+              {info ? (info.frameUrl ? 'Double-click to interact' : 'Double-click to open') : ''}
+            </text>
+          </svg>
+        </>
+      );
+      break;
+    }
     case 'image':
       body = <ImageBody shape={shape} stroke={colors.stroke} />;
       break;
     case 'line':
     case 'arrow':
     case 'draw': {
-      let pts = localPoints(shape);
-      if (pts.length < 2 && shape.kind !== 'draw') {
-        pts = [
-          { x: 0, y: h / 2 },
-          { x: w, y: h / 2 },
-        ];
-      }
+      const pts = linearPoints(shape);
+      const path = shape.kind === 'draw' ? pts : linearPath(shape);
       const stroke = {
-        fill: 'none',
+        fill: shape.kind !== 'arrow' && isClosedPath(shape) ? colors.fill : 'none',
         stroke: colors.stroke,
         strokeWidth: shape.strokeWidth,
         strokeDasharray: dash,
@@ -308,10 +408,13 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
           <path d={smoothPath(pts)} {...stroke} />
         ) : (
           <>
-            <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} {...stroke} />
-            {shape.kind === 'arrow' ? (
-              <ArrowHead pts={pts} width={shape.strokeWidth} color={colors.stroke} />
-            ) : null}
+            {shape.text ? <LabelGap shape={shape} /> : null}
+            <polyline
+              points={path.map((p) => `${p.x},${p.y}`).join(' ')}
+              mask={shape.text ? `url(#label-gap-${shape.id})` : undefined}
+              {...stroke}
+            />
+            <Heads shape={shape} path={path} color={colors.stroke} />
           </>
         );
       break;
@@ -321,13 +424,34 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
   }
 
   const inset = textInsets(shape);
+  const linear = shape.kind === 'line' || shape.kind === 'arrow';
+  const freeText = linear || shape.kind === 'text';
   const vertical = CENTERED.has(shape.kind) ? 'center' : 'flex-start';
-  const renderedBody =
-    env.boardMode === 'sketch' && shape.kind !== 'image' ? (
-      <g filter="url(#sketch-rough)">{body}</g>
-    ) : (
-      body
+  const sketch = env.boardMode === 'sketch';
+  let renderedBody = body;
+  if (sketch && SKETCHABLE.has(shape.kind)) {
+    const path = linear ? linearPath(shape) : undefined;
+    renderedBody = (
+      <>
+        <SketchBody
+          shape={shape}
+          path={path}
+          fill={path && (shape.kind === 'arrow' || !isClosedPath(shape)) ? 'none' : colors.fill}
+          stroke={colors.stroke}
+          dash={dash}
+          mask={path && shape.text ? `url(#label-gap-${shape.id})` : undefined}
+        />
+        {path ? (
+          <>
+            {shape.text ? <LabelGap shape={shape} /> : null}
+            <Heads shape={shape} path={path} color={colors.stroke} />
+          </>
+        ) : null}
+      </>
     );
+  } else if (sketch && shape.kind !== 'image' && shape.kind !== 'embed') {
+    renderedBody = <g filter="url(#sketch-rough)">{body}</g>;
+  }
 
   return (
     <g
@@ -352,7 +476,7 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
             width={Math.max(0, inset.w)}
             height={Math.max(0, inset.h)}
             // Free text has no box to stay inside, so never cut it off.
-            overflow={shape.kind === 'text' ? 'visible' : undefined}
+            overflow={freeText ? 'visible' : undefined}
           >
             <div
               style={{
@@ -360,7 +484,7 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
                 alignItems: vertical,
                 width: '100%',
                 height: '100%',
-                overflow: shape.kind === 'text' ? 'visible' : 'hidden',
+                overflow: freeText ? 'visible' : 'hidden',
                 color: colors.text,
                 fontSize: shape.fontSize,
                 fontFamily: FONT_STACKS[shape.fontFamily],
@@ -370,7 +494,12 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
             >
               <div
                 className="canvas-shape-text"
-                style={{ width: '100%', textAlign: shape.textAlign }}
+                style={{
+                  width: '100%',
+                  textAlign: linear ? 'center' : shape.textAlign,
+                  whiteSpace:
+                    linear || (shape.kind === 'text' && shape.src === 'auto') ? 'pre' : undefined,
+                }}
               >
                 {shape.text}
               </div>
@@ -380,10 +509,6 @@ function ShapeViewImpl({ shape, hideText, faded }: ShapeViewProps) {
       </g>
     </g>
   );
-}
-
-function isLinearKind(kind: CanvasShape['kind']): boolean {
-  return kind === 'line' || kind === 'arrow' || kind === 'draw';
 }
 
 function sameShape(a: ShapeViewProps, b: ShapeViewProps): boolean {

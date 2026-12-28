@@ -15,6 +15,12 @@ import {
   MousePointerSquareDashed,
   Scissors,
   Trash2,
+  Group,
+  Ungroup,
+  FlipHorizontal2,
+  FlipVertical2,
+  Paintbrush,
+  PaintBucket,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
@@ -64,6 +70,11 @@ export function CanvasContextMenu({
   onCut,
   onPaste,
   onDuplicate,
+  onGroup,
+  onUngroup,
+  onFlip,
+  onCopyStyle,
+  onPasteStyle,
   onReorder,
   onToggleLock,
   onDelete,
@@ -78,6 +89,11 @@ export function CanvasContextMenu({
   onCut: () => void;
   onPaste: () => void;
   onDuplicate: () => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onFlip: (axis: 'x' | 'y') => void;
+  onCopyStyle: () => void;
+  onPasteStyle: () => void;
   onReorder: (mode: ReorderMode) => void;
   onToggleLock: () => void;
   onDelete: () => void;
@@ -120,6 +136,48 @@ export function CanvasContextMenu({
             shortcut="⌘D"
             disabled={!edit}
             onSelect={onDuplicate}
+          />
+          <Item
+            icon={<Group className="h-4 w-4" />}
+            label="Group"
+            shortcut="⌘G"
+            disabled={!edit}
+            onSelect={onGroup}
+          />
+          <Item
+            icon={<Ungroup className="h-4 w-4" />}
+            label="Ungroup"
+            shortcut="⇧⌘G"
+            disabled={!edit}
+            onSelect={onUngroup}
+          />
+          <Item
+            icon={<FlipHorizontal2 className="h-4 w-4" />}
+            label="Flip horizontal"
+            shortcut="⇧H"
+            disabled={!edit}
+            onSelect={() => onFlip('x')}
+          />
+          <Item
+            icon={<FlipVertical2 className="h-4 w-4" />}
+            label="Flip vertical"
+            shortcut="⇧V"
+            disabled={!edit}
+            onSelect={() => onFlip('y')}
+          />
+          <Item
+            icon={<Paintbrush className="h-4 w-4" />}
+            label="Copy style"
+            shortcut="⌥⌘C"
+            disabled={!hasSelection}
+            onSelect={onCopyStyle}
+          />
+          <Item
+            icon={<PaintBucket className="h-4 w-4" />}
+            label="Paste style"
+            shortcut="⌥⌘V"
+            disabled={!edit}
+            onSelect={onPasteStyle}
           />
           <Sep />
           <Item

@@ -1,5 +1,7 @@
 'use client';
 
+import { pinnedPoint, SIDES, worldOutline } from '@/lib/canvas/connectors';
+import type { Ref } from 'react';
 import type { CanvasShape } from '@collabdocs/crdt';
 import {
   boxCorners,
@@ -64,6 +66,10 @@ export interface OverlayProps {
   guides: Guide[];
   eraserTrailPath?: string | null;
   eraserCursor?: Vec | null;
+  /** The laser trails are drawn straight into this group, without re-rendering React. */
+  laserRef?: Ref<SVGGElement>;
+  lasso?: Vec[] | null;
+  bindHint: string[];
 }
 
 /** Screen-space chrome: selection handles, hover outline, marquee, remote cursors. */
@@ -79,6 +85,9 @@ export function Overlay({
   guides,
   eraserTrailPath,
   eraserCursor,
+  laserRef,
+  lasso,
+  bindHint,
 }: OverlayProps) {
   const byId = new Map(shapes.map((s) => [s.id, s]));
   const hovered = hoverId && !selectedIds.includes(hoverId) ? byId.get(hoverId) : undefined;
@@ -146,6 +155,44 @@ export function Overlay({
         }),
       )}
 
+      {bindHint.map((binding) => {
+        const [id, anchor = 'auto'] = binding.split('|');
+        const s = shapes.find((shape) => shape.id === id);
+        if (!s) return null;
+        const pin = pinnedPoint(s, anchor);
+        const dot = pin ? worldToScreen(vp, pin) : null;
+        return (
+          <g key={binding} data-testid="bind-hint">
+            <polygon
+              points={worldOutline(s)
+                .map((p) => worldToScreen(vp, p))
+                .map((p) => `${p.x},${p.y}`)
+                .join(' ')}
+              fill="none"
+              stroke={BRAND}
+              strokeOpacity={0.6}
+              strokeWidth={3}
+              strokeLinejoin="round"
+            />
+            {SIDES.map((name) => {
+              const p = worldToScreen(vp, pinnedPoint(s, name)!);
+              return (
+                <circle
+                  key={name}
+                  cx={p.x}
+                  cy={p.y}
+                  r={3}
+                  fill={SURFACE}
+                  stroke={BRAND}
+                  strokeWidth={1.5}
+                />
+              );
+            })}
+            {dot ? <circle cx={dot.x} cy={dot.y} r={6} fill={BRAND} /> : null}
+          </g>
+        );
+      })}
+
       {frame ? (
         <g>
           {frame.outline.length > 0 ? (
@@ -193,7 +240,8 @@ export function Overlay({
                     key={i}
                     cx={h.pos.x}
                     cy={h.pos.y}
-                    r={h.target.kind === 'rotate' ? 6 : 5.5}
+                    r={h.target.kind === 'rotate' ? 6 : h.target.kind === 'midpoint' ? 4 : 5.5}
+                    fillOpacity={h.target.kind === 'midpoint' ? 0.7 : 1}
                     fill={SURFACE}
                     stroke={BRAND}
                     strokeWidth={1.5}
@@ -218,9 +266,24 @@ export function Overlay({
         />
       ) : null}
 
+      {lasso && lasso.length > 1 ? (
+        <polygon
+          points={lasso
+            .map((p) => worldToScreen(vp, p))
+            .map((p) => `${p.x},${p.y}`)
+            .join(' ')}
+          fill="rgb(var(--brand) / 0.08)"
+          stroke={BRAND}
+          strokeWidth={1.25}
+          strokeDasharray="5 4"
+        />
+      ) : null}
+
       {eraserTrailPath ? (
         <path d={eraserTrailPath} fill="rgb(var(--muted) / 0.35)" data-testid="eraser-trail" />
       ) : null}
+
+      <g ref={laserRef} data-testid="laser-trail" />
 
       {eraserCursor ? (
         <circle

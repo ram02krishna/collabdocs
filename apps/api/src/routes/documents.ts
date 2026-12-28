@@ -16,6 +16,7 @@ import {
   docTypeSchema,
   extractPlainTextFromYDoc,
   hasAtLeastRole,
+  resolveDocRole,
   publishControlEvent,
   readCanvasShapes,
   restoreDocContentFromState,
@@ -31,6 +32,7 @@ import {
   requestSummary,
 } from '../lib/ai.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
+import { MANUAL_GRANT } from '../lib/linkGrants.js';
 import { FixedWindowRateLimiter } from '../lib/rateLimit.js';
 import { generateOpaqueToken, hashToken, signWsTicket } from '../lib/tokens.js';
 import { getAuthUser } from '../middleware/auth.js';
@@ -279,7 +281,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
         const results = trashed.map((doc) => ({
           ...doc,
-          role: docRoleMap.get(doc.id) ?? wsRoleMap.get(doc.workspaceId) ?? 'owner',
+          role: resolveDocRole(docRoleMap.get(doc.id), wsRoleMap.get(doc.workspaceId)) ?? 'owner',
         }));
         res.status(200).json({ documents: results });
         return;
@@ -327,7 +329,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       const combined = [...wsDocs, ...sharedDocs].map((doc) => ({
         ...doc,
-        role: docRoleMap.get(doc.id) ?? wsRoleMap.get(doc.workspaceId) ?? 'viewer',
+        role: resolveDocRole(docRoleMap.get(doc.id), wsRoleMap.get(doc.workspaceId)) ?? 'viewer',
       }));
 
       res.status(200).json({ documents: combined });
@@ -468,7 +470,10 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
           where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId: user.id } },
           select: { role: true },
         });
-        const effective = (docPerm?.role ?? wsPerm?.role ?? null) as Role | null;
+        const effective = resolveDocRole(
+          docPerm?.role as Role | undefined,
+          wsPerm?.role as Role | undefined,
+        );
         if (!hasAtLeastRole(effective, 'owner')) {
           throw AppError.forbidden('Only document owners can permanently delete documents');
         }
@@ -520,7 +525,10 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         select: { role: true },
       });
 
-      const effective = (docPerm?.role ?? wsPerm?.role ?? null) as Role | null;
+      const effective = resolveDocRole(
+          docPerm?.role as Role | undefined,
+          wsPerm?.role as Role | undefined,
+        );
       if (!hasAtLeastRole(effective, 'owner')) {
         throw AppError.forbidden('Only document owners can restore deleted documents');
       }
@@ -590,7 +598,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       await db.docPermission.upsert({
         where: { docId_userId: { docId: id, userId: targetUser.id } },
         create: { docId: id, userId: targetUser.id, role: body.role },
-        update: { role: body.role },
+        update: { role: body.role, ...MANUAL_GRANT },
       });
 
       await publishControlEvent(pubsub, {
@@ -636,7 +644,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       await db.docPermission.upsert({
         where: { docId_userId: { docId: id, userId } },
         create: { docId: id, userId, role: body.role },
-        update: { role: body.role },
+        update: { role: body.role, ...MANUAL_GRANT },
       });
 
       await publishControlEvent(pubsub, {
@@ -755,6 +763,32 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       if (updated.count === 0) {
         throw AppError.notFound('Share link not found');
+      }
+
+      // Optionally undo what the link granted to the people who joined through it.
+      if (req.query.removeMembers === 'true') {
+        const where = { docId: id, shareLinkId: linkId };
+        const grants = await db.docPermission.findMany({
+          where,
+          select: { userId: true, roleBeforeLink: true },
+        });
+        await db.$transaction([
+          ...grants.flatMap(({ userId, roleBeforeLink }) =>
+            roleBeforeLink
+              ? [
+                  db.docPermission.update({
+                    where: { docId_userId: { docId: id, userId } },
+                    data: { role: roleBeforeLink, ...MANUAL_GRANT },
+                  }),
+                ]
+              : [],
+          ),
+          db.docPermission.deleteMany({ where }),
+        ]);
+        // The gateway re-reads each person's role, so open sessions change at once.
+        for (const { userId } of grants) {
+          await publishControlEvent(pubsub, { type: 'access_revoked', docId: id, userId });
+        }
       }
 
       res.status(204).send();

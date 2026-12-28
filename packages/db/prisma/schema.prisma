@@ -125,6 +125,9 @@ model DocPermission {
   docId  String @map("doc_id") @db.Uuid
   userId String @map("user_id") @db.Uuid
   role   String
+  /// Set when the grant came from redeeming a share link.
+  shareLinkId    String? @map("share_link_id") @db.Uuid
+  roleBeforeLink String? @map("role_before_link")
 
   document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)

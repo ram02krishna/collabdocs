@@ -7,6 +7,8 @@ export interface ExportOptions {
   monochrome?: boolean;
   padding?: number;
   filename?: string;
+  /** Restricts the export to these shape ids (used to export one frame). */
+  only?: ReadonlySet<string>;
 }
 
 export function boardBackground(mode: BoardMode, dark: boolean): string {
@@ -38,12 +40,38 @@ export function computeExportBounds(shapes: readonly CanvasShape[], padding = 32
   };
 }
 
-export function buildExportSvgString(
+/** An exported file can't load remote images, so each one is embedded as a data URL. */
+async function inlineImages(root: Element): Promise<void> {
+  await Promise.all(
+    Array.from(root.querySelectorAll('image')).map(async (image) => {
+      const href = image.getAttribute('href');
+      if (!href || href.startsWith('data:')) return;
+      try {
+        const res = await fetch(href);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        image.setAttribute('href', data);
+      } catch {
+        // Leave the link in place if the image can't be fetched.
+      }
+    }),
+  );
+}
+
+export async function buildExportSvgString(
   svgEl: SVGSVGElement,
   shapes: readonly CanvasShape[],
   options: ExportOptions,
-): { svg: string; width: number; height: number } {
-  const bounds = computeExportBounds(shapes, options.padding ?? 32);
+): Promise<{ svg: string; width: number; height: number }> {
+  const { only } = options;
+  const included = only ? shapes.filter((s) => only.has(s.id)) : shapes;
+  const bounds = computeExportBounds(included, options.padding ?? 32);
   const svgNS = 'http://www.w3.org/2000/svg';
   const doc = svgEl.ownerDocument;
   const exportSvg = doc.createElementNS(svgNS, 'svg');
@@ -74,11 +102,14 @@ export function buildExportSvgString(
   if (worldGroup) {
     const contentGroup = doc.createElementNS(svgNS, 'g');
     for (const child of Array.from(worldGroup.childNodes)) {
+      const id = (child as Element).getAttribute?.('data-shape-id');
+      if (only && (!id || !only.has(id))) continue;
       contentGroup.appendChild(child.cloneNode(true));
     }
     exportSvg.appendChild(contentGroup);
   }
 
+  await inlineImages(exportSvg);
   const serializer = new XMLSerializer();
   const xml = serializer.serializeToString(exportSvg);
   return {
@@ -99,12 +130,12 @@ function triggerDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportCanvasToSvg(
+export async function exportCanvasToSvg(
   svgEl: SVGSVGElement,
   shapes: readonly CanvasShape[],
   options: ExportOptions,
-): void {
-  const { svg } = buildExportSvgString(svgEl, shapes, options);
+): Promise<void> {
+  const { svg } = await buildExportSvgString(svgEl, shapes, options);
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   triggerDownload(blob, options.filename ?? 'collabdocs-canvas.svg');
 }
@@ -114,10 +145,10 @@ export async function renderCanvasPngBlob(
   shapes: readonly CanvasShape[],
   options: ExportOptions,
 ): Promise<Blob> {
-  const { svg, width, height } = buildExportSvgString(svgEl, shapes, options);
-  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
-  try {
+  const { svg, width, height } = await buildExportSvgString(svgEl, shapes, options);
+  // A data URL (not a blob URL) keeps the canvas readable when the SVG contains HTML text.
+  const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve(image);
@@ -150,8 +181,6 @@ export async function renderCanvasPngBlob(
         else reject(new Error('PNG export produced an empty image'));
       }, 'image/png');
     });
-  } finally {
-    URL.revokeObjectURL(svgUrl);
   }
 }
 

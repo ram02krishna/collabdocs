@@ -598,11 +598,14 @@ export const api = {
       body: input,
       schema: z.object({ shareLink: shareLinkSchema, token: z.string() }),
     }),
-  revokeShareLink: (docId: string, linkId: string) =>
-    apiRequest(`/api/docs/${encodeURIComponent(docId)}/share-links/${encodeURIComponent(linkId)}`, {
-      method: 'DELETE',
-      schema: voidSchema,
-    }),
+  revokeShareLink: (docId: string, linkId: string, removeMembers = false) =>
+    apiRequest(
+      `/api/docs/${encodeURIComponent(docId)}/share-links/${encodeURIComponent(linkId)}?removeMembers=${removeMembers}`,
+      {
+        method: 'DELETE',
+        schema: voidSchema,
+      },
+    ),
   redeemShareLink: (token: string) =>
     apiRequest(`/api/share-links/${encodeURIComponent(token)}/redeem`, {
       method: 'POST',

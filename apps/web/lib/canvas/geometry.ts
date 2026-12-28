@@ -239,6 +239,48 @@ export function smoothPath(points: Vec[]): string {
   return d;
 }
 
+export const CURVE_SAMPLES = 16;
+
+/** The path a line or arrow is drawn along: its points, or a smooth curve through them. */
+export function pathPoints(src: string, pts: Vec[]): Vec[] {
+  if (src !== 'curve' || pts.length < 3) return pts;
+  const out = [pts[0]!];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    // Catmull-Rom, so the curve passes through every point the user placed.
+    const p0 = pts[i - 1] ?? pts[i]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const p3 = pts[i + 2] ?? p2;
+    for (let step = 1; step <= CURVE_SAMPLES; step += 1) {
+      const t = step / CURVE_SAMPLES;
+      const at = (a: number, b: number, c: number, d: number) =>
+        0.5 *
+        (2 * b +
+          (c - a) * t +
+          (2 * a - 5 * b + 4 * c - d) * t * t +
+          (3 * b - a - 3 * c + d) * t * t * t);
+      out.push({ x: at(p0.x, p1.x, p2.x, p3.x), y: at(p0.y, p1.y, p2.y, p3.y) });
+    }
+  }
+  return out;
+}
+
+/** The point halfway along a path, by length. */
+export function pathMiddle(pts: Vec[]): Vec {
+  const lengths = pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y));
+  let left = lengths.reduce((sum, n) => sum + n, 0) / 2;
+  for (let i = 0; i < lengths.length; i += 1) {
+    const len = lengths[i]!;
+    if (len > 0 && left <= len) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      return { x: a.x + ((b.x - a.x) * left) / len, y: a.y + ((b.y - a.y) * left) / len };
+    }
+    left -= len;
+  }
+  return pts[0] ?? { x: 0, y: 0 };
+}
+
 /** Snaps the direction from `from` to `to` to the nearest multiple of `stepDeg`. */
 export function snapAngle(from: Vec, to: Vec, stepDeg = 15): Vec {
   const dx = to.x - from.x;
@@ -257,7 +299,8 @@ export function snapAngle(from: Vec, to: Vec, stepDeg = 15): Vec {
 type HitShape = Pick<
   CanvasShape,
   'kind' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'points' | 'strokeWidth'
->;
+> &
+  Partial<Pick<CanvasShape, 'src'>>;
 
 const LINEAR = new Set<CanvasShape['kind']>(['line', 'arrow', 'draw']);
 
@@ -272,6 +315,12 @@ export function pointInShape(s: HitShape, world: Vec, tolerance = 0): boolean {
   const { width: w, height: h } = s;
 
   switch (s.kind) {
+    // Only the border and the name grab a frame, so the shapes inside stay clickable.
+    case 'frame': {
+      const t = tolerance + 3;
+      if (lx < -t || lx > w + t || ly < -24 || ly > h + t) return false;
+      return ly < t || lx < t || lx > w - t || ly > h - t;
+    }
     case 'ellipse': {
       const rx = w / 2 + tolerance;
       const ry = h / 2 + tolerance;
@@ -284,7 +333,8 @@ export function pointInShape(s: HitShape, world: Vec, tolerance = 0): boolean {
     case 'line':
     case 'arrow':
     case 'draw': {
-      const pts = localPoints(s);
+      const raw = localPoints(s);
+      const pts = s.kind === 'draw' ? raw : pathPoints(s.src ?? '', raw);
       const reach = tolerance + s.strokeWidth / 2 + 3;
       if (pts.length === 1) return Math.hypot(lx - pts[0]!.x, ly - pts[0]!.y) <= reach;
       for (let i = 0; i < pts.length - 1; i += 1) {

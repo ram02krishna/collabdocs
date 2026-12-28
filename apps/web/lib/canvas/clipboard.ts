@@ -16,6 +16,8 @@ const KINDS: readonly CanvasShapeKind[] = [
   'shape',
   'icon',
   'image',
+  'frame',
+  'embed',
 ];
 
 const NUMERIC = new Set([
@@ -40,6 +42,11 @@ const STRINGS = new Set([
   'points',
   'src',
   'name',
+  'startBinding',
+  'endBinding',
+  'startHead',
+  'endHead',
+  'groupId',
 ]);
 
 const MAX_ITEMS = 500;
@@ -75,6 +82,7 @@ export function parseClipboard(raw: string): ShapeSpec[] | null {
     }
     if (typeof spec.x !== 'number' || typeof spec.y !== 'number') continue;
     if (typeof spec.width !== 'number' || typeof spec.height !== 'number') continue;
+    if (typeof rec.id === 'string') spec.sourceId = rec.id;
     out.push(spec as unknown as ShapeSpec);
   }
   return out.length > 0 ? out : null;

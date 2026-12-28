@@ -26,7 +26,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import type {
   CanvasFontFamily,
   CanvasShape,
@@ -62,6 +62,8 @@ const KIND_LABEL: Record<CanvasShapeKind, string> = {
   shape: 'Shape',
   icon: 'Icon',
   image: 'Image',
+  frame: 'Frame',
+  embed: 'Web embed',
 };
 
 export function kindLabel(kind: CanvasShapeKind): string {
@@ -69,6 +71,7 @@ export function kindLabel(kind: CanvasShapeKind): string {
 }
 
 const FILLABLE = new Set<CanvasShapeKind>([
+  'frame',
   'rect',
   'ellipse',
   'diamond',
@@ -78,6 +81,7 @@ const FILLABLE = new Set<CanvasShapeKind>([
   'icon',
 ]);
 const STROKABLE = new Set<CanvasShapeKind>([
+  'frame',
   'rect',
   'ellipse',
   'diamond',
@@ -99,7 +103,6 @@ const DASHABLE = new Set<CanvasShapeKind>([
 ]);
 const ROUNDABLE = new Set<CanvasShapeKind>(['rect', 'sticky', 'image', 'text']);
 const TEXTUAL = new Set<CanvasShapeKind>(['rect', 'ellipse', 'diamond', 'sticky', 'text', 'shape']);
-const LINEAR = new Set<CanvasShapeKind>(['line', 'arrow', 'draw']);
 
 /* -------------------------------------------------------------------------------------------- */
 /* Small building blocks                                                                         */
@@ -122,71 +125,6 @@ function Section({
       </div>
       {children}
     </section>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  onCommit,
-  min,
-  max,
-  step = 1,
-  suffix,
-  disabled,
-}: {
-  label: string;
-  value: number;
-  onCommit: (value: number) => void;
-  min?: number;
-  max?: number;
-  step?: number;
-  suffix?: string;
-  disabled?: boolean;
-}) {
-  const shown = String(Math.round(value * 10) / 10);
-  const [draft, setDraft] = useState(shown);
-  useEffect(() => setDraft(shown), [shown]);
-
-  function commit(raw: string) {
-    const n = Number.parseFloat(raw);
-    if (!Number.isFinite(n)) {
-      setDraft(shown);
-      return;
-    }
-    const clamped = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n));
-    onCommit(clamped);
-    setDraft(String(Math.round(clamped * 10) / 10));
-  }
-
-  return (
-    <label className="group flex h-8 items-center gap-1.5 rounded-lg bg-subtle px-2 transition-shadow focus-within:bg-surface focus-within:shadow-[0_0_0_1.5px_rgb(var(--brand))]">
-      <span className="w-3 shrink-0 text-xs font-semibold text-faint">{label}</span>
-      <input
-        value={draft}
-        disabled={disabled}
-        inputMode="decimal"
-        aria-label={
-          label === 'W' ? 'Width' : label === 'H' ? 'Height' : label === '°' ? 'Rotation' : label
-        }
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={(e) => commit(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === 'Enter') e.currentTarget.blur();
-          else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-            e.preventDefault();
-            const delta = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
-            commit(String((Number.parseFloat(draft) || 0) + delta));
-          } else if (e.key === 'Escape') {
-            setDraft(shown);
-            e.currentTarget.blur();
-          }
-        }}
-        className="min-w-0 flex-1 bg-transparent text-right text-xs font-medium tabular-nums focus:outline-none disabled:opacity-50"
-      />
-      {suffix ? <span className="text-xs text-faint">{suffix}</span> : null}
-    </label>
   );
 }
 
@@ -383,7 +321,7 @@ export function PropertiesPanel({
     <aside
       aria-label="Properties"
       className={cn(
-        'pointer-events-auto absolute z-30 flex flex-col overflow-hidden rounded-2xl bg-surface shadow-float animate-panel-right',
+        'pointer-events-auto absolute z-30 flex flex-col overflow-hidden rounded-2xl bg-surface shadow-float animate-panel-right max-sm:z-40',
         'right-3 top-3 max-h-[calc(100%-5.5rem)] w-[276px]',
         'max-md:inset-x-3 max-md:bottom-[4.25rem] max-md:top-auto max-md:max-h-[46%] max-md:w-auto max-sm:bottom-[7.5rem]',
       )}
@@ -403,49 +341,6 @@ export function PropertiesPanel({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!canEdit ? (
           <p className="px-4 py-3 text-xs text-muted">You have view-only access to this canvas.</p>
-        ) : null}
-
-        {single ? (
-          <Section title="Position">
-            <div className="grid grid-cols-2 gap-2">
-              <NumberField
-                label="X"
-                value={single.x}
-                disabled={disabled}
-                onCommit={(x) => onChange({ x })}
-              />
-              <NumberField
-                label="Y"
-                value={single.y}
-                disabled={disabled}
-                onCommit={(y) => onChange({ y })}
-              />
-              <NumberField
-                label="W"
-                value={single.width}
-                min={1}
-                disabled={disabled}
-                onCommit={(width) => onChange({ width })}
-              />
-              <NumberField
-                label="H"
-                value={single.height}
-                min={1}
-                disabled={disabled}
-                onCommit={(height) => onChange({ height })}
-              />
-              {!LINEAR.has(single.kind) || single.kind === 'draw' ? (
-                <NumberField
-                  label="°"
-                  value={single.rotation}
-                  min={-360}
-                  max={360}
-                  disabled={disabled}
-                  onCommit={(rotation) => onChange({ rotation })}
-                />
-              ) : null}
-            </div>
-          </Section>
         ) : null}
 
         {shapes.length > 1 ? (
@@ -513,6 +408,42 @@ export function PropertiesPanel({
                 Randomize colors
               </Button>
             ) : null}
+          </Section>
+        ) : null}
+
+        {shapes.some((s) => s.kind === 'line' || s.kind === 'arrow') ? (
+          <Section title="Arrowheads">
+            <div className="space-y-2">
+              {(['startHead', 'endHead'] as const).map((field) => {
+                const line = shapes.find((s) => s.kind === 'line' || s.kind === 'arrow')!;
+                const fallback = field === 'endHead' && line.kind === 'arrow' ? 'arrow' : 'none';
+                const side = field === 'startHead' ? 'Start' : 'End';
+                return (
+                  <Segmented<string>
+                    key={field}
+                    label={`${side} arrowhead`}
+                    className="w-full"
+                    disabled={disabled}
+                    value={line[field] || fallback}
+                    onChange={(head) => onChange({ [field]: head })}
+                    options={[
+                      { value: 'none', label: `${side}: none`, content: '—' },
+                      {
+                        value: 'arrow',
+                        label: `${side}: arrow`,
+                        content: side === 'Start' ? '<' : '>',
+                      },
+                      {
+                        value: 'triangle',
+                        label: `${side}: triangle`,
+                        content: side === 'Start' ? '◀' : '▶',
+                      },
+                      { value: 'dot', label: `${side}: dot`, content: '●' },
+                    ]}
+                  />
+                );
+              })}
+            </div>
           </Section>
         ) : null}
 

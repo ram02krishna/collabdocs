@@ -68,6 +68,8 @@ export function ShareDialog({ docId, open, onOpenChange }: ShareDialogProps) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [copied, setCopied] = useState(false);
+  /** The link waiting for the owner to choose how to revoke it. */
+  const [revoking, setRevoking] = useState<string | null>(null);
 
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<Role>('editor');
@@ -142,8 +144,11 @@ export function ShareDialog({ docId, open, onOpenChange }: ShareDialogProps) {
   });
 
   const revokeLinkMutation = useMutation({
-    mutationFn: (linkId: string) => api.revokeShareLink(docId, linkId),
+    mutationFn: ({ linkId, removeMembers }: { linkId: string; removeMembers: boolean }) =>
+      api.revokeShareLink(docId, linkId, removeMembers),
     onSuccess: () => {
+      setRevoking(null);
+      void queryClient.invalidateQueries({ queryKey: ['doc-permissions', docId] });
       void queryClient.invalidateQueries({ queryKey: ['doc-share-links', docId] });
       notify('Share link revoked', 'info');
     },
@@ -323,14 +328,44 @@ export function ShareDialog({ docId, open, onOpenChange }: ShareDialogProps) {
                       : 'never expires'}
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => revokeLinkMutation.mutate(link.id)}
-                  className="h-7 px-2.5 text-xs text-danger hover:bg-danger-soft hover:text-danger"
-                >
-                  Revoke
-                </Button>
+                {revoking === link.id ? (
+                  <div role="group" aria-label="Revoke link" className="flex flex-wrap gap-1">
+                    {[
+                      { label: 'Revoke only', removeMembers: false },
+                      { label: 'Also remove joiners', removeMembers: true },
+                    ].map(({ label, removeMembers }) => (
+                      <Button
+                        key={label}
+                        type="button"
+                        variant="ghost"
+                        disabled={revokeLinkMutation.isPending}
+                        onClick={() =>
+                          revokeLinkMutation.mutate({ linkId: link.id, removeMembers })
+                        }
+                        className="h-7 px-2.5 text-xs text-danger hover:bg-danger-soft hover:text-danger"
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setRevoking(null)}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setRevoking(link.id)}
+                    className="h-7 px-2.5 text-xs text-danger hover:bg-danger-soft hover:text-danger"
+                  >
+                    Revoke
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

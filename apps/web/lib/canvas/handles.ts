@@ -2,6 +2,8 @@ import type { CanvasShape } from '@collabdocs/crdt';
 import {
   boxBounds,
   boxCorners,
+  CURVE_SAMPLES,
+  pathPoints,
   unionRects,
   worldPoints,
   worldToScreen,
@@ -9,9 +11,14 @@ import {
   type Vec,
   type Viewport,
 } from './geometry';
+import { isElbow } from './connectors';
 
 export type HandleTarget =
-  { kind: 'resize'; handle: HandleId } | { kind: 'rotate' } | { kind: 'vertex'; index: number };
+  | { kind: 'resize'; handle: HandleId }
+  | { kind: 'rotate' }
+  | { kind: 'vertex'; index: number }
+  /** The middle of a segment; dragging it inserts a point at `index`. */
+  | { kind: 'midpoint'; index: number };
 
 export interface HandleSpec {
   target: HandleTarget;
@@ -64,19 +71,28 @@ export function selectionFrame(
 
     if (s.kind === 'line' || s.kind === 'arrow') {
       const pts = worldPoints(s).map((p) => worldToScreen(vp, p));
-      return {
-        mode: 'linear',
-        outline: [],
-        stem: null,
-        handles:
-          canTransform && pts.length <= MAX_VERTEX_HANDLES
-            ? pts.map((pos, index) => ({ target: { kind: 'vertex', index }, pos }))
-            : [],
-      };
+      const handles: HandleSpec[] = [];
+      if (canTransform && pts.length <= MAX_VERTEX_HANDLES) {
+        pts.forEach((pos, index) => handles.push({ target: { kind: 'vertex', index }, pos }));
+        const elbow = !s.src && isElbow(worldPoints(s));
+        if (!elbow && pts.length < MAX_VERTEX_HANDLES) {
+          const path = pathPoints(s.src, pts);
+          const curved = path !== pts;
+          for (let i = 0; i < pts.length - 1; i += 1) {
+            const from = pts[i]!;
+            const to = pts[i + 1]!;
+            // Too short to hold a third handle without covering the ends.
+            if (Math.hypot(to.x - from.x, to.y - from.y) < 40) continue;
+            const pos = curved ? path[i * CURVE_SAMPLES + CURVE_SAMPLES / 2]! : mid(from, to);
+            handles.push({ target: { kind: 'midpoint', index: i + 1 }, pos });
+          }
+        }
+      }
+      return { mode: 'linear', outline: [], stem: null, handles };
     }
 
     const corners = boxCorners(s).map((p) => worldToScreen(vp, p)) as [Vec, Vec, Vec, Vec];
-    const handles = canTransform ? boxHandles(corners, s.kind === 'text') : [];
+    const handles = canTransform ? boxHandles(corners, false) : [];
     let stem: Vec | null = null;
     if (canTransform) {
       const top = mid(corners[0], corners[1]);

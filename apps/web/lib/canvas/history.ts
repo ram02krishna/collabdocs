@@ -44,6 +44,11 @@ const FIELDS: Array<keyof TrackedFields> = [
   'src',
   'locked',
   'name',
+  'startBinding',
+  'endBinding',
+  'startHead',
+  'endHead',
+  'groupId',
 ];
 
 export function pickFields(shape: CanvasShape): TrackedFields {

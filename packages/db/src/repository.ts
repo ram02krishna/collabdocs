@@ -1,4 +1,4 @@
-import type { Role } from '@collabdocs/shared';
+import { resolveDocRole, type Role } from '@collabdocs/shared';
 import { Prisma, type Database } from './client.js';
 
 export interface DocStateResult {
@@ -14,7 +14,7 @@ export interface DocStore {
 
 /**
  * Resolves a user's effective role on a non-deleted document.
- * Explicit per-document permissions override workspace membership role.
+ * See `resolveDocRole` for how grants and workspace roles combine.
  */
 export async function getEffectiveRole(
   db: Database,
@@ -30,21 +30,18 @@ export async function getEffectiveRole(
     return null;
   }
 
-  const docPerm = await db.docPermission.findUnique({
-    where: { docId_userId: { docId, userId } },
-    select: { role: true },
-  });
+  const [docPerm, wsMember] = await Promise.all([
+    db.docPermission.findUnique({
+      where: { docId_userId: { docId, userId } },
+      select: { role: true },
+    }),
+    db.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId } },
+      select: { role: true },
+    }),
+  ]);
 
-  if (docPerm) {
-    return docPerm.role as Role;
-  }
-
-  const wsMember = await db.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId: doc.workspaceId, userId } },
-    select: { role: true },
-  });
-
-  return wsMember ? (wsMember.role as Role) : null;
+  return resolveDocRole(docPerm?.role as Role | undefined, wsMember?.role as Role | undefined);
 }
 
 export async function appendUpdate(

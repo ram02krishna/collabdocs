@@ -13,3 +13,6 @@ allowBuilds:
   cpu-features: false
   protobufjs: false
   ssh2: false
+
+overrides:
+  postcss: ^8.5.23

@@ -3,7 +3,7 @@ import type { ShapeSpec } from '@/lib/collab/canvasClient';
 import { boxBounds, rectFromPoints, type Rect, type Vec } from '@/lib/canvas/geometry';
 import { pickFields } from '@/lib/canvas/history';
 import type { DrawStyle } from '@/lib/canvas/style';
-import { measureTextHeight, TEXT_PADDING } from '@/lib/canvas/textMetrics';
+import { measureTextHeight, measureTextWidth, TEXT_PADDING } from '@/lib/canvas/textMetrics';
 
 export const DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
   rect: { w: 160, h: 100 },
@@ -19,7 +19,8 @@ export const STICKY_FILL = '#fef08a';
 export function specFromShape(shape: CanvasShape): ShapeSpec {
   const { zIndex: _z, ...rest } = pickFields(shape);
   void _z;
-  return rest;
+  // `sourceId` lets copied arrows re-point at the copied elements.
+  return { ...rest, sourceId: shape.id };
 }
 
 /** Spec for a new shape drawn with the current style. */
@@ -65,7 +66,7 @@ export function specFor(
       textAlign: 'left',
       fontSize: Math.max(20, style.fontSize),
     });
-  } else if (kind === 'line' || kind === 'arrow' || kind === 'draw') {
+  } else if (kind === 'arrow') {
     Object.assign(base, { fill: 'transparent' });
   }
   return { ...base, ...extra };
@@ -99,6 +100,24 @@ export function fitTextHeight(
     measureTextHeight(text, shape.width - TEXT_PADDING * 2, shape.fontSize, shape.fontFamily) +
     TEXT_PADDING * 2
   );
+}
+
+/**
+ * The box a text shape needs for `text`. Auto-width text (`src: 'auto'`) grows sideways with
+ * what is typed, anchored by its alignment; wrapped text keeps its width and grows downwards.
+ */
+export function textBox(shape: CanvasShape, text: string): Rect {
+  if (shape.src !== 'auto')
+    return { x: shape.x, y: shape.y, width: shape.width, height: fitTextHeight(shape, text) };
+  const width = measureTextWidth(text, shape.fontSize, shape.fontFamily) + TEXT_PADDING * 2 + 2;
+  const height = fitTextHeight({ ...shape, width: width + 4 }, text);
+  const align = shape.textAlign === 'left' ? 0.5 : shape.textAlign === 'right' ? -0.5 : 0;
+  const dx = (width - shape.width) * align;
+  const dy = (height - shape.height) / 2;
+  const angle = (shape.rotation * Math.PI) / 180;
+  const cx = shape.x + shape.width / 2 + dx * Math.cos(angle) - dy * Math.sin(angle);
+  const cy = shape.y + shape.height / 2 + dx * Math.sin(angle) + dy * Math.cos(angle);
+  return { x: cx - width / 2, y: cy - height / 2, width, height };
 }
 
 export function boundsOf(shapes: CanvasShape[]): Rect | null {

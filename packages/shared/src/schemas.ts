@@ -68,6 +68,11 @@ export const CANVAS_OP_FIELDS = [
   'src',
   'locked',
   'name',
+  'startBinding',
+  'endBinding',
+  'startHead',
+  'endHead',
+  'groupId',
 ] as const;
 
 export const canvasOpSchema = z.object({

@@ -1,5 +1,7 @@
 'use client';
 
+import { bindingAt, bindingTarget, resolveConnectors } from '@/lib/canvas/connectors';
+import { flipPatches, styleOf, type FlipAxis } from '@/lib/canvas/flip';
 import {
   Check,
   Cloud,
@@ -33,7 +35,13 @@ import { WS_CLOSE_CODE, canEditRole, type Role } from '@collabdocs/shared';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { parseClipboard, serializeShapes } from '@/lib/canvas/clipboard';
-import { buildEraserTrailPath, ERASER_TRAIL_MS, type EraserPoint } from '@/lib/canvas/eraserTrail';
+import {
+  buildEraserTrailPath,
+  buildLaserPath,
+  ERASER_TRAIL_MS,
+  LASER_TRAIL_MS,
+  type EraserPoint,
+} from '@/lib/canvas/eraserTrail';
 import {
   boardBackground,
   copyCanvasAsPng,
@@ -72,6 +80,15 @@ import {
   type Vec,
   type Viewport,
 } from '@/lib/canvas/geometry';
+import { TEXT_PADDING } from '@/lib/canvas/textMetrics';
+import { recognizeShape } from '@/lib/canvas/recognize';
+import {
+  insideClosedPath,
+  lassoHits,
+  parseEmbed,
+  withFrameChildren,
+  withGroups,
+} from '@/lib/canvas/tools';
 import { hitHandle, selectionFrame, type HandleSpec } from '@/lib/canvas/handles';
 import { applyChanges, diffSnapshots, HistoryStack, snapshotShapes } from '@/lib/canvas/history';
 import {
@@ -84,7 +101,9 @@ import {
 } from '@/lib/canvas/library';
 import {
   blankShape,
+  resolveColors,
   DEFAULT_STYLE,
+  FILL_SWATCHES,
   pickRandomStyleColors,
   type DrawStyle,
 } from '@/lib/canvas/style';
@@ -104,8 +123,9 @@ import { useToast } from '../ToastProvider';
 import { TopBarActionsPortal } from '../TopBar';
 import { Avatar, Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from '../ui';
 import { CanvasContextMenu } from './CanvasContextMenu';
-import { ContextToolbar } from './ContextToolbar';
 import { FloatingToolbar } from './FloatingToolbar';
+import { EmbedDialog } from './EmbedDialog';
+import { EmbedLayer } from './EmbedLayer';
 import { LeftRail, LibraryPanel, type LeftTab } from './LibraryPanel';
 import { Overlay } from './Overlay';
 import { PropertiesPanel } from './PropertiesPanel';
@@ -128,6 +148,7 @@ import {
   boundsOf,
   dragBox,
   fitTextHeight,
+  textBox,
   isTypingTarget,
   normalizeAngle,
   pickGridStep,
@@ -142,8 +163,19 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 type ImageMime = (typeof IMAGE_MIMES)[number];
 
-const TEXTUAL_KINDS = new Set(['rect', 'ellipse', 'diamond', 'sticky', 'text', 'shape']);
-const CREATE_TOOLS = new Set<Tool>(['rect', 'ellipse', 'diamond', 'sticky', 'text']);
+const TEXTUAL_KINDS = new Set([
+  'rect',
+  'ellipse',
+  'diamond',
+  'sticky',
+  'text',
+  'shape',
+  'frame',
+  'arrow',
+  'line',
+]);
+const CREATE_TOOLS = new Set<Tool>(['rect', 'ellipse', 'diamond', 'sticky', 'text', 'frame']);
+type BoxKind = 'rect' | 'ellipse' | 'diamond' | 'sticky' | 'text' | 'frame';
 
 type Interaction =
   | { type: 'pan'; start: Vec; vp: Viewport }
@@ -182,12 +214,22 @@ type Interaction =
       orig: CanvasShape;
       tx: Map<string, CanvasShape>;
     }
-  | { type: 'vertex'; id: string; index: number; orig: CanvasShape; tx: Map<string, CanvasShape> }
+  | {
+      type: 'vertex';
+      id: string;
+      index: number;
+      /** Set while a midpoint is being dragged out; holds where the drag began. */
+      insertAt?: Vec;
+      orig: CanvasShape;
+      tx: Map<string, CanvasShape>;
+    }
   | { type: 'marquee'; start: Vec; additive: boolean; base: string[] }
   | { type: 'create'; tool: Tool; start: Vec; startScreen: Vec }
   | { type: 'line'; tool: 'line' | 'arrow'; start: Vec; startScreen: Vec; end: Vec }
-  | { type: 'draw'; points: Vec[] }
-  | { type: 'erase'; hit: Set<string>; lastWorld: Vec };
+  | { type: 'draw'; points: Vec[]; magic: boolean }
+  | { type: 'lasso'; points: Vec[]; base: string[] }
+  | { type: 'erase'; hit: Set<string>; lastWorld: Vec }
+  | { type: 'laser' };
 
 interface MoveInput {
   screen: Vec;
@@ -196,6 +238,22 @@ interface MoveInput {
   alt: boolean;
   mod: boolean;
 }
+
+/** A red dot, like the pointer it draws. */
+const LASER_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='4.5' fill='red' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E") 10 10, crosshair`;
+
+/** A shorter drag with the text tool counts as a click. */
+const TEXT_DRAG_PX = 24;
+
+/** New random colours. A transparent fill stays transparent. */
+const randomStyle = (style: DrawStyle): DrawStyle => {
+  const pair = pickRandomStyleColors(style.fill);
+  return {
+    ...style,
+    stroke: pair.stroke,
+    fill: style.fill === 'transparent' ? 'transparent' : pair.fill,
+  };
+};
 
 const sameIds = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id, i) => id === b[i]);
@@ -220,6 +278,13 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const canEdit = canEditRole(effectiveRole) && revokedReason === null;
   useEffect(() => setEffectiveRole(role), [role]);
 
+  const copiedStyleRef = useRef<CanvasShapePatch | null>(null);
+  /** The click-by-click line or arrow being placed. */
+  const pathRef = useRef<{ tool: 'line' | 'arrow'; pts: Vec[] } | null>(null);
+  const pathDoneRef = useRef(0);
+  const finishPathRef = useRef<() => void>(() => {});
+  /** Bindings being made right now, so their targets can be highlighted. */
+  const [bindHint, setBindHint] = useState<string[]>([]);
   const [shapes, setShapes] = useState<CanvasShape[]>(() => client.getShapes());
   const [status, setStatus] = useState<CollabStatus>('offline');
   const [onlineUsers, setOnlineUsers] = useState<CanvasPresenceUser[]>([]);
@@ -278,7 +343,6 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const [erasing, setErasing] = useState<Set<string>>(new Set());
   const [eraserTrailPath, setEraserTrailPath] = useState<string | null>(null);
   const [eraserCursor, setEraserCursor] = useState<Vec | null>(null);
-  const [interacting, setInteracting] = useState(false);
   const [panning, setPanning] = useState(false);
   const [spaceDown, setSpaceDown] = useState(false);
   const [hoverCursor, setHoverCursor] = useState('default');
@@ -288,6 +352,11 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const [diagramOpen, setDiagramOpen] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [histVersion, setHistVersion] = useState(0);
+  const [lasso, setLasso] = useState<Vec[] | null>(null);
+  const [bucketColor, setBucketColor] = useState('#fef08a');
+  const [embedOpen, setEmbedOpen] = useState(false);
+  const [activeEmbed, setActiveEmbed] = useState<string | null>(null);
+  const remoteLaserRef = useRef(new Map<string, EraserPoint[]>());
 
   /* ------------------------------------------------------------------------------------------ */
   /* Refs mirroring state for event handlers that outlive a render                                */
@@ -319,10 +388,19 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const clipboardRef = useRef('');
   const pasteCountRef = useRef(0);
   const insertCountRef = useRef(0);
-  const pendingCreateRef = useRef<{ id: string; before: Map<string, CanvasShape> } | null>(null);
+  const pendingCreateRef = useRef<{
+    id: string;
+    before: Map<string, CanvasShape>;
+    /** Filled shape a new text was placed on, whose contrast colour it borrowed. */
+    host?: Rect;
+  } | null>(null);
   const lastWorldRef = useRef<Vec | null>(null);
   const eraserTrailRef = useRef<EraserPoint[]>([]);
   const eraserTimerRef = useRef<number | null>(null);
+  const laserRef = useRef<SVGGElement | null>(null);
+  const laserColorRef = useRef(new Map<string, string>());
+  const laserStrokesRef = useRef<EraserPoint[][]>([]);
+  const laserFrameRef = useRef<number | null>(null);
 
   vpRef.current = vp;
   sizeRef.current = size;
@@ -389,7 +467,9 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   );
 
   const select = useCallback(
-    (ids: string[]) => {
+    (picked: string[]) => {
+      // Picking one member of a group picks all of it.
+      const ids = withGroups(picked, client.getShapes());
       selRef.current = ids;
       setSelectedIds(ids);
       client.setSelection(ids);
@@ -400,6 +480,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   const setTool = useCallback(
     (next: Tool) => {
       if (editingRef.current) commitEdit();
+      finishPathRef.current();
       toolRef.current = next;
       setToolState(next);
       setDraft(null);
@@ -476,11 +557,140 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     }
   }, []);
 
-  const hitTest = (world: Vec): CanvasShape | null => {
+  const drawLaser = useCallback(() => {
+    const now = Date.now();
+    const alive = (points: EraserPoint[]) => points.filter((p) => now - p.t < LASER_TRAIL_MS);
+    const drawing = interactionRef.current?.type === 'laser';
+    const all = laserStrokesRef.current;
+    laserStrokesRef.current = all
+      .map(alive)
+      // Keep the live stroke even while the pointer rests, or the next point has nowhere to go.
+      .filter((st, i) => st.length > 0 || (drawing && i === all.length - 1));
+    for (const [key, points] of remoteLaserRef.current) {
+      const kept = alive(points);
+      if (kept.length) remoteLaserRef.current.set(key, kept);
+      else remoteLaserRef.current.delete(key);
+    }
+    const trails = [
+      ...laserStrokesRef.current.map((points) => ({ points, color: '#ff0000' })),
+      ...[...remoteLaserRef.current].map(([key, points]) => ({
+        points,
+        color: laserColorRef.current.get(key) ?? '#ff0000',
+      })),
+    ];
+    const group = laserRef.current;
+    if (group) {
+      while (group.childElementCount > trails.length) group.lastElementChild!.remove();
+      trails.forEach((trail, i) => {
+        const path =
+          group.children[i] ??
+          group.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+        const screen = trail.points.map((p) => ({ ...worldToScreen(vpRef.current, p), t: p.t }));
+        path.setAttribute('d', buildLaserPath(screen, now));
+        path.setAttribute('fill', trail.color);
+      });
+    }
+    const busy = remoteLaserRef.current.size > 0 || laserStrokesRef.current.some((st) => st.length);
+    laserFrameRef.current = busy ? requestAnimationFrame(drawLaser) : null;
+  }, []);
+
+  const pushLaserPoint = useCallback(
+    (world: Vec) => {
+      const stroke = laserStrokesRef.current.at(-1);
+      const last = stroke?.at(-1);
+      // Light smoothing takes the jitter out of the hand without trailing behind it.
+      const p = last
+        ? { x: last.x + (world.x - last.x) * 0.7, y: last.y + (world.y - last.y) * 0.7 }
+        : world;
+      stroke?.push({ ...p, t: Date.now() });
+      if (laserFrameRef.current === null) laserFrameRef.current = requestAnimationFrame(drawLaser);
+    },
+    [drawLaser],
+  );
+
+  // Show collaborators' laser pointers too.
+  useEffect(() => {
+    for (const u of others) {
+      if (!u.laser || !u.cursor) continue;
+      const key = `${u.clientId}:${u.laser}`;
+      const points = remoteLaserRef.current.get(key) ?? [];
+      const last = points.at(-1);
+      if (last && last.x === u.cursor.x && last.y === u.cursor.y) continue;
+      laserColorRef.current.set(key, u.color);
+      points.push({ ...u.cursor, t: Date.now() });
+      remoteLaserRef.current.set(key, points);
+      if (laserFrameRef.current === null) laserFrameRef.current = requestAnimationFrame(drawLaser);
+    }
+  }, [others, drawLaser]);
+
+  const connect = (start: Vec, end: Vec) => {
+    const reach = 14 / vpRef.current.zoom;
+    const startBinding = bindingAt(shapesRef.current, start, reach);
+    const endBinding = bindingAt(shapesRef.current, end, reach);
+    const same = bindingTarget(startBinding) === bindingTarget(endBinding);
+    return { startBinding, endBinding: same ? '' : endBinding };
+  };
+
+  const previewPath = (cursor: Vec, free: boolean) => {
+    const path = pathRef.current;
+    if (!path) return;
+    const pts = [...path.pts, cursor];
+    const st = styleRef.current;
+    const binds = free ? { startBinding: '', endBinding: '' } : connect(pts[0]!, cursor);
+    setBindHint([binds.startBinding, binds.endBinding].filter(Boolean));
+    const preview = blankShape({
+      ...binds,
+      kind: path.tool,
+      ...boxFromWorldPoints(pts),
+      src: 'corners',
+      stroke: st.stroke,
+      strokeWidth: st.strokeWidth,
+      strokeStyle: st.strokeStyle,
+      opacity: st.opacity,
+    });
+    setDraft(resolveConnectors([...shapesRef.current, preview]).at(-1)!);
+  };
+
+  const createLine = (tool: 'line' | 'arrow', pts: Vec[], free: boolean) => {
+    const spec = specFor(tool, { x: 0, y: 0, width: 1, height: 1 }, styleRef.current, {
+      ...boxFromWorldPoints(pts),
+      // Marks hand-placed corners, so a right-angled path is never re-routed as an elbow.
+      src: pts.length > 2 ? 'corners' : '',
+      ...(free ? {} : connect(pts[0]!, pts[pts.length - 1]!)),
+    });
+    const before = snapshotShapes(client.getShapes());
+    const [created] = client.createShapes([spec]);
+    if (!created) return;
+    if (settingsRef.current.randomColors) {
+      const next = randomStyle(styleRef.current);
+      styleRef.current = next;
+      setStyle(next);
+    }
+    recordTx(`Add ${tool}`, before, [created.id]);
+    select([created.id]);
+    if (!toolLockedRef.current) resetToSelect();
+  };
+
+  const finishPath = (free = false) => {
+    const path = pathRef.current;
+    if (!path) return;
+    pathRef.current = null;
+    pathDoneRef.current = Date.now();
+    setDraft(null);
+    setBindHint([]);
+    if (path.pts.length > 1) createLine(path.tool, path.pts, free);
+  };
+  finishPathRef.current = () => finishPath();
+
+  const hitTest = (world: Vec, skip?: Set<string>): CanvasShape | null => {
     const list = shapesRef.current;
     const tol = 5 / vpRef.current.zoom;
     for (let i = list.length - 1; i >= 0; i -= 1) {
-      if (pointInShape(list[i]!, world, tol)) return list[i]!;
+      const s = list[i]!;
+      if (skip?.has(s.id) || (skip && s.locked)) continue;
+      // A filled loop can be grabbed anywhere inside, not only on its line.
+      if (pointInShape(s, world, tol) || (s.fill !== 'transparent' && insideClosedPath(s, world)))
+        return s;
     }
     return null;
   };
@@ -563,9 +773,25 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       select([]);
       return;
     }
+    if (shape.kind === 'text' && value.trim() === '') {
+      mutate('Delete', () => client.deleteShape(id));
+      select([]);
+      return;
+    }
+    // Text that spills off its filled host goes back to the theme colour, or it could vanish.
+    const host = pending?.host;
+    if (host) {
+      const box = textBox(shape, value);
+      const fits =
+        box.x + TEXT_PADDING >= host.x &&
+        box.x + box.width - TEXT_PADDING <= host.x + host.width &&
+        box.y + TEXT_PADDING >= host.y &&
+        box.y + box.height - TEXT_PADDING <= host.y + host.height;
+      if (!fits) client.updateShape(id, { color: 'auto' });
+    }
     if (value !== shape.text) {
       const patch: CanvasShapePatch = { text: value };
-      if (shape.kind === 'text') patch.height = fitTextHeight(shape, value);
+      if (shape.kind === 'text') Object.assign(patch, textBox(shape, value));
       if (pending) {
         client.updateShape(id, patch);
         recordTx(`Add ${shape.kind}`, pending.before, [id]);
@@ -585,19 +811,48 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       .map((id) => client.getShapes().find((s) => s.id === id))
       .filter((s): s is CanvasShape => Boolean(s) && !s!.locked);
 
-  const deleteSelection = () => {
+  /** The selection plus the contents of any selected frame. */
+  const selectionWithChildren = () => {
+    const all = client.getShapes();
+    const ids = new Set(withFrameChildren(selRef.current, all));
+    return all.filter((s) => ids.has(s.id));
+  };
+
+  const deleteSelection = (withChildren = false) => {
     if (!canEditRef.current) return;
-    const ids = editableSelection().map((s) => s.id);
+    const ids = (withChildren ? selectionWithChildren() : editableSelection())
+      .filter((s) => !s.locked)
+      .map((s) => s.id);
     if (ids.length === 0) return;
     mutate('Delete', () => client.deleteShapes(ids));
     select([]);
   };
 
+  const setGroup = (grouped: boolean) => {
+    if (!canEditRef.current) return;
+    const list = editableSelection();
+    if (list.length === 0 || (grouped && list.length < 2)) return;
+    const groupId = grouped ? list.map((s) => s.id).sort()[0]! : '';
+    mutate(grouped ? 'Group' : 'Ungroup', () =>
+      client.updateShapes(list.map((s) => ({ id: s.id, patch: { groupId } }))),
+    );
+  };
+
+  const flip = (axis: FlipAxis) => {
+    if (!canEditRef.current) return;
+    const list = editableSelection().filter((s) => !s.locked);
+    if (list.length === 0) return;
+    mutate('Flip', () => client.updateShapes(flipPatches(list, axis)));
+  };
+
+  const copyStyle = () => {
+    const first = selectionWithChildren()[0];
+    if (first) copiedStyleRef.current = styleOf(first);
+  };
+
   const duplicateSelection = () => {
     if (!canEditRef.current) return;
-    const src = selRef.current
-      .map((id) => client.getShapes().find((s) => s.id === id))
-      .filter((s): s is CanvasShape => Boolean(s));
+    const src = selectionWithChildren();
     if (src.length === 0) return;
     let created: CanvasShape[] = [];
     mutate('Duplicate', () => {
@@ -609,9 +864,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   };
 
   const copySelection = (dt?: DataTransfer | null) => {
-    const src = selRef.current
-      .map((id) => client.getShapes().find((s) => s.id === id))
-      .filter((s): s is CanvasShape => Boolean(s));
+    const src = selectionWithChildren();
     if (src.length === 0) return false;
     const text = serializeShapes(src);
     clipboardRef.current = text;
@@ -726,7 +979,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
   };
 
   const nudge = (dx: number, dy: number) => {
-    const list = editableSelection();
+    const list = selectionWithChildren().filter((s) => !s.locked);
     if (!canEditRef.current || list.length === 0) return;
     mutate(
       'Move',
@@ -765,16 +1018,8 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     const items = list.map((s) => {
       const next: CanvasShapePatch = { ...patch };
       if (s.kind === 'line' || s.kind === 'arrow') delete next.rotation;
-      if (s.kind === 'text' && ('width' in patch || 'fontSize' in patch || 'fontFamily' in patch)) {
-        next.height = fitTextHeight(
-          {
-            width: next.width ?? s.width,
-            fontSize: next.fontSize ?? s.fontSize,
-            fontFamily: next.fontFamily ?? s.fontFamily,
-          },
-          s.text,
-        );
-      }
+      if (s.kind === 'text' && ('fontSize' in patch || 'fontFamily' in patch))
+        Object.assign(next, textBox({ ...s, ...patch }, s.text));
       return { id: s.id, patch: next };
     });
     mutate('Edit properties', () => client.updateShapes(items), {
@@ -814,10 +1059,16 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     const svg = svgRef.current;
     if (!svg) return;
     const background = boardBackground(settingsRef.current.boardMode, dark);
+    // With a single frame selected, export just that frame.
+    const sel = selRef.current;
+    const frameSelected =
+      sel.length === 1 && shapesRef.current.some((s) => s.id === sel[0] && s.kind === 'frame');
+    const only = frameSelected ? new Set(withFrameChildren(sel, shapesRef.current)) : undefined;
     try {
       if (format === 'svg') {
-        exportCanvasToSvg(svg, shapesRef.current, {
+        await exportCanvasToSvg(svg, shapesRef.current, {
           background,
+          only,
           monochrome: settingsRef.current.monochrome,
           filename: 'collabdocs-canvas.svg',
         });
@@ -825,12 +1076,14 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       } else if (format === 'copy-png') {
         await copyCanvasAsPng(svg, shapesRef.current, {
           background,
+          only,
           monochrome: settingsRef.current.monochrome,
         });
         notify('Copied PNG to clipboard', 'success');
       } else {
         await exportCanvasToPng(svg, shapesRef.current, {
           background,
+          only,
           monochrome: settingsRef.current.monochrome,
           filename: 'collabdocs-canvas.png',
         });
@@ -945,6 +1198,11 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     }
   };
 
+  const insertEmbed = (url: string) =>
+    insertSpecs('Add web embed', [
+      { kind: 'embed', x: 0, y: 0, width: 480, height: 270, src: url, fill: 'transparent' },
+    ] as LibrarySpec[]);
+
   const openFilePicker = () => {
     if (!canEditRef.current) return;
     fileInputRef.current?.click();
@@ -993,7 +1251,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     narrowTo: string | null,
   ) => {
     const tx = snapshotShapes(client.getShapes());
-    let moveIds = ids.filter((id) => !tx.get(id)?.locked);
+    let moveIds = withFrameChildren(ids, client.getShapes()).filter((id) => !tx.get(id)?.locked);
     if (moveIds.length === 0) return;
     if (duplicate) {
       const src = moveIds.map((id) => tx.get(id)!).filter(Boolean);
@@ -1027,7 +1285,6 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     const tx = snapshotShapes(client.getShapes());
     const sel = selRef.current.map((id) => tx.get(id)).filter((s): s is CanvasShape => Boolean(s));
     if (sel.length === 0) return;
-    setInteracting(true);
     if (hit.target.kind === 'rotate') {
       const s = sel[0]!;
       const center = boxCenter(s);
@@ -1039,11 +1296,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         orig: s,
         tx,
       };
-    } else if (hit.target.kind === 'vertex') {
+    } else if (hit.target.kind === 'vertex' || hit.target.kind === 'midpoint') {
       interactionRef.current = {
         type: 'vertex',
         id: sel[0]!.id,
         index: hit.target.index,
+        insertAt: hit.target.kind === 'midpoint' ? hit.pos : undefined,
         orig: sel[0]!,
         tx,
       };
@@ -1079,14 +1337,15 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     if (hit) {
       const sel = selRef.current;
       if (e.shiftKey) {
-        select(sel.includes(hit.id) ? sel.filter((id) => id !== hit.id) : [...sel, hit.id]);
+        const whole = withGroups([hit.id], shapesRef.current);
+        select(sel.includes(hit.id) ? sel.filter((id) => !whole.includes(id)) : [...sel, hit.id]);
         return;
       }
       const inSelection = sel.includes(hit.id);
       if (!inSelection) select([hit.id]);
       if (canEditRef.current) {
         startMove(
-          inSelection ? sel : [hit.id],
+          inSelection ? sel : selRef.current,
           world,
           screen,
           e.altKey,
@@ -1104,6 +1363,65 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     };
   };
 
+  /** Bucket fill: colours the topmost fillable shape under the pointer. */
+  const paint = (world: Vec) => {
+    const tol = 5 / vpRef.current.zoom;
+    const target = [...shapesRef.current]
+      .reverse()
+      .find(
+        (s) =>
+          !['frame', 'embed', 'image', 'arrow'].includes(s.kind) &&
+          (insideClosedPath(s, world) ||
+            (s.kind !== 'line' && s.kind !== 'draw' && pointInShape(s, world, tol))),
+      );
+    if (!target || target.locked) return;
+    mutate('Fill', () => client.updateShape(target.id, { fill: bucketColor }));
+  };
+
+  /** Abandons the gesture in progress and puts back anything it had already changed. */
+  const cancelInteraction = () => {
+    const it = interactionRef.current;
+    interactionRef.current = null;
+    setBindHint([]);
+    if (it && 'tx' in it) {
+      const ids = 'ids' in it ? it.ids : [it.id];
+      const copies = ids.filter((id) => !it.tx.has(id));
+      if (copies.length) client.deleteShapes(copies);
+      client.updateShapes(
+        ids.flatMap((id) => {
+          const o = it.tx.get(id);
+          if (!o) return [];
+          const { x, y, width, height, rotation, points, fontSize, src } = o;
+          const { startBinding, endBinding } = o;
+          return [
+            {
+              id,
+              patch: {
+                x,
+                y,
+                width,
+                height,
+                rotation,
+                points,
+                fontSize,
+                src,
+                startBinding,
+                endBinding,
+              },
+            },
+          ];
+        }),
+      );
+    }
+    if (it?.type === 'laser') client.setLaser(null);
+    setDraft(null);
+    setMarquee(null);
+    setLasso(null);
+    setGuides([]);
+    setErasing(new Set());
+    setPanning(false);
+  };
+
   const beginToolGesture = (t: Tool, world: Vec, screen: Vec) => {
     if (!canEditRef.current) return;
     if (CREATE_TOOLS.has(t)) {
@@ -1116,8 +1434,10 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         startScreen: screen,
         end: world,
       };
-    } else if (t === 'draw') {
-      interactionRef.current = { type: 'draw', points: [world] };
+    } else if (t === 'bucket') {
+      paint(world);
+    } else if (t === 'draw' || t === 'magic') {
+      interactionRef.current = { type: 'draw', points: [world], magic: t === 'magic' };
       setDraft(
         blankShape({
           kind: 'draw',
@@ -1153,9 +1473,9 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     }
 
     pointersRef.current.set(e.pointerId, screen);
+    setActiveEmbed(null);
     if (pointersRef.current.size === 2) {
-      interactionRef.current = null;
-      setInteracting(false);
+      cancelInteraction();
       const [a, b] = [...pointersRef.current.values()];
       pinchRef.current = {
         dist: Math.hypot(a!.x - b!.x, a!.y - b!.y) || 1,
@@ -1174,12 +1494,30 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     if (e.button === 1 || t === 'hand' || spaceRef.current) {
       interactionRef.current = { type: 'pan', start: screen, vp: vpRef.current };
       setPanning(true);
-      setInteracting(true);
       return;
     }
-    if (t === 'select') beginSelectGesture(world, screen, e);
+    if (t === 'laser') {
+      laserStrokesRef.current.push([]);
+      interactionRef.current = { type: 'laser' };
+      client.setPointer(world);
+      client.setLaser(Date.now());
+      pushLaserPoint(world);
+    } else if (t === 'lasso') {
+      const onHandle = canEditRef.current && hitHandle(currentFrameHandles(), screen);
+      const hit = hitTest(world);
+      // Dragging something already selected moves it; anywhere else starts a new loop.
+      if (onHandle || (hit && selRef.current.includes(hit.id) && !e.shiftKey))
+        beginSelectGesture(world, screen, e);
+      else {
+        if (!e.shiftKey) select([]);
+        interactionRef.current = {
+          type: 'lasso',
+          points: [world],
+          base: e.shiftKey ? selRef.current : [],
+        };
+      }
+    } else if (t === 'select') beginSelectGesture(world, screen, e);
     else beginToolGesture(t, world, screen);
-    if (interactionRef.current) setInteracting(interactionRef.current.type !== 'move');
   };
 
   const processMove = (input: MoveInput) => {
@@ -1189,7 +1527,16 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     const cfg = settingsRef.current;
 
     if (!it) {
-      if (toolRef.current === 'select' && !panning) {
+      // Show what an arrow would attach to before the drag starts.
+      const drawing = toolRef.current === 'arrow' || toolRef.current === 'line';
+      const placing = pathRef.current;
+      if (placing) {
+        const last = placing.pts[placing.pts.length - 1]!;
+        previewPath(input.shift ? snapAngle(last, world, 15) : world, input.mod);
+      } else if (drawing && !panning && canEditRef.current) {
+        const next = input.mod ? '' : bindingAt(shapesRef.current, world, 14 / zoom);
+        setBindHint((prev) => ((prev[0] ?? '') === next ? prev : next ? [next] : []));
+      } else if (toolRef.current === 'select' && !panning) {
         const hit = hitTest(world);
         const next = hit?.id ?? null;
         setHoverId((prev) => (prev === next ? prev : next));
@@ -1223,7 +1570,19 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         if (!it.moved) {
           if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) < 3) break;
           it.moved = true;
-          setInteracting(true);
+          // Dragging an arrow away from an element that stays put disconnects that end.
+          const moving = new Set(it.ids);
+          const detach = client.getShapes().flatMap((s) => {
+            if (!moving.has(s.id)) return [];
+            const patch: CanvasShapePatch = {};
+            if (s.startBinding && !moving.has(bindingTarget(s.startBinding)))
+              patch.startBinding = '';
+            if (s.endBinding && !moving.has(bindingTarget(s.endBinding))) patch.endBinding = '';
+            if (Object.keys(patch).length === 0) return [];
+            const { width, height, points } = s;
+            return [{ id: s.id, patch: { ...patch, width, height, points } }];
+          });
+          client.updateShapes(detach);
         }
         let dx = world.x - it.startWorld.x;
         let dy = world.y - it.startWorld.y;
@@ -1264,11 +1623,33 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         let pt = world;
         if (cfg.snap) pt = { x: snapValue(pt.x, SNAP_SIZE), y: snapValue(pt.y, SNAP_SIZE) };
         const o = it.orig;
+        if (o.kind === 'text') {
+          const side = it.handle === 'e' || it.handle === 'w';
+          const r = resizeFromHandle(o, it.handle, pt, { keepAspect: !side, minSize: 16 });
+          const scale = side ? 1 : r.height / o.height;
+          const fontSize = Math.round(Math.min(400, Math.max(8, o.fontSize * scale)));
+          const next = {
+            ...o,
+            fontSize,
+            src: side ? '' : o.src,
+            width: side ? Math.max(40, r.width) : (o.width * fontSize) / o.fontSize,
+          };
+          const box = textBox(next, o.text);
+          client.updateShape(o.id, {
+            fontSize,
+            src: next.src,
+            x: Math.round(it.handle.includes('w') ? r.x + r.width - box.width : r.x),
+            y: Math.round(it.handle.includes('n') ? r.y + r.height - box.height : r.y),
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          });
+          break;
+        }
         const media = o.kind === 'image' || o.kind === 'icon';
         const r = resizeFromHandle(o, it.handle, pt, {
           keepAspect: media ? !input.shift : input.shift,
           fromCenter: input.alt,
-          minSize: o.kind === 'text' ? 40 : 12,
+          minSize: 12,
         });
         const patch: CanvasShapePatch = {
           x: Math.round(r.x),
@@ -1276,11 +1657,6 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           width: Math.round(r.width),
           height: Math.round(r.height),
         };
-        if (o.kind === 'text')
-          patch.height = fitTextHeight(
-            { width: patch.width!, fontSize: o.fontSize, fontFamily: o.fontFamily },
-            o.text,
-          );
         client.updateShape(o.id, patch);
         break;
       }
@@ -1300,9 +1676,14 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
               it.bounds,
               nb,
             );
+            const fontSize =
+              o.kind === 'text'
+                ? Math.round(Math.min(400, Math.max(8, (o.fontSize * b.height) / o.height)))
+                : o.fontSize;
             return {
               id,
               patch: {
+                fontSize,
                 x: Math.round(b.x),
                 y: Math.round(b.y),
                 width: Math.round(b.width),
@@ -1323,6 +1704,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       }
 
       case 'vertex': {
+        // A click on a midpoint adds nothing; it has to be dragged.
+        const from = it.insertAt;
+        const current = client.getShapes().find((s) => s.id === it.id);
+        if (from && current?.points === it.orig.points) {
+          if (Math.hypot(screen.x - from.x, screen.y - from.y) < 3) break;
+        }
         const pts = worldPoints(it.orig);
         let pt = world;
         if (input.shift) {
@@ -1331,8 +1718,17 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         } else if (cfg.snap) {
           pt = { x: snapValue(pt.x, SNAP_SIZE), y: snapValue(pt.y, SNAP_SIZE) };
         }
-        pts[it.index] = pt;
-        client.updateShape(it.id, boxFromWorldPoints(pts));
+        pts.splice(it.index, from ? 0 : 1, pt);
+        const patch: CanvasShapePatch = boxFromWorldPoints(pts);
+        if (from) patch.src = 'curve';
+        const isEnd = it.index === 0 || it.index === pts.length - 1;
+        if (isEnd && (it.orig.kind === 'arrow' || it.orig.kind === 'line')) {
+          // Ctrl/Cmd places the end freely.
+          const binding = input.mod ? '' : bindingAt(client.getShapes(), pt, 14 / zoom);
+          patch[it.index === 0 ? 'startBinding' : 'endBinding'] = binding;
+          setBindHint(binding ? [binding] : []);
+        }
+        client.updateShape(it.id, patch);
         break;
       }
 
@@ -1340,7 +1736,18 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         const rect = rectFromPoints(it.start, world);
         setMarquee(rect);
         const hits = shapesRef.current
-          .filter((s) => !s.locked && rectsIntersect(boxBounds(s), rect))
+          .filter((s) => {
+            const b = boxBounds(s);
+            if (s.locked || !rectsIntersect(b, rect)) return false;
+            // Drawing a marquee inside a frame shouldn't grab the frame itself.
+            if (s.kind !== 'frame') return true;
+            return (
+              b.x >= rect.x &&
+              b.y >= rect.y &&
+              b.x + b.width <= rect.x + rect.width &&
+              b.y + b.height <= rect.y + rect.height
+            );
+          })
           .map((s) => s.id);
         const ids = it.additive ? [...new Set([...it.base, ...hits])] : hits;
         if (!sameIds(ids, selRef.current)) select(ids);
@@ -1349,13 +1756,15 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
 
       case 'create': {
         const dist = Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y);
-        if (dist < 4) {
+        const tooSmall =
+          it.tool === 'text' ? Math.abs(screen.x - it.startScreen.x) < TEXT_DRAG_PX : dist < 4;
+        if (tooSmall) {
           setDraft(null);
           break;
         }
-        const kind = it.tool as 'rect' | 'ellipse' | 'diamond' | 'sticky' | 'text';
+        const kind = it.tool as BoxKind;
         const box = dragBox(it.start, world, input.shift && kind !== 'text', input.alt);
-        if (kind === 'text') {
+        if (kind === 'text' || kind === 'frame') {
           setDraft(
             blankShape({
               kind: 'rect',
@@ -1378,22 +1787,30 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       }
 
       case 'line': {
+        const placing = pathRef.current;
+        if (placing) {
+          const last = placing.pts[placing.pts.length - 1]!;
+          previewPath(input.shift ? snapAngle(last, world, 15) : world, input.mod);
+          break;
+        }
         it.end = input.shift ? snapAngle(it.start, world, 15) : world;
         if (Math.hypot(it.end.x - it.start.x, it.end.y - it.start.y) * zoom < 3) {
           setDraft(null);
           break;
         }
         const st = styleRef.current;
-        setDraft(
-          blankShape({
-            kind: it.tool,
-            ...boxFromWorldPoints([it.start, it.end]),
-            stroke: st.stroke,
-            strokeWidth: st.strokeWidth,
-            strokeStyle: st.strokeStyle,
-            opacity: st.opacity,
-          }),
-        );
+        const binds = input.mod ? { startBinding: '', endBinding: '' } : connect(it.start, it.end);
+        setBindHint([binds.startBinding, binds.endBinding].filter(Boolean));
+        const preview = blankShape({
+          ...binds,
+          kind: it.tool,
+          ...boxFromWorldPoints([it.start, it.end]),
+          stroke: st.stroke,
+          strokeWidth: st.strokeWidth,
+          strokeStyle: st.strokeStyle,
+          opacity: st.opacity,
+        });
+        setDraft(resolveConnectors([...shapesRef.current, preview]).at(-1)!);
         break;
       }
 
@@ -1416,6 +1833,18 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         break;
       }
 
+      case 'laser':
+        // Points are added in onPointerMove, so none are lost between frames.
+        break;
+
+      case 'lasso': {
+        it.points.push(world);
+        setLasso([...it.points]);
+        const ids = [...new Set([...it.base, ...lassoHits(shapesRef.current, it.points)])];
+        if (!sameIds(ids, selRef.current)) select(ids);
+        break;
+      }
+
       case 'erase': {
         setEraserCursor(screen);
         pushEraserPoint(screen);
@@ -1428,8 +1857,8 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
             x: it.lastWorld.x + (dx * i) / steps,
             y: it.lastWorld.y + (dy * i) / steps,
           };
-          const hit = hitTest(sample);
-          if (hit && !hit.locked && !it.hit.has(hit.id)) {
+          const hit = hitTest(sample, it.hit);
+          if (hit) {
             it.hit.add(hit.id);
             changed = true;
           }
@@ -1468,6 +1897,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       return;
     }
 
+    if (interactionRef.current?.type === 'laser') {
+      const events = e.nativeEvent.getCoalescedEvents?.() ?? [];
+      for (const ev of events.length ? events : [e.nativeEvent])
+        pushLaserPoint(screenToWorld(vpRef.current, localPoint(ev)));
+    }
+
     pendingMoveRef.current = {
       screen,
       world: screenToWorld(vpRef.current, screen),
@@ -1480,7 +1915,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
 
   const finishInteraction = (it: Interaction, input: MoveInput) => {
     const { screen, world } = input;
-    setInteracting(false);
+    setBindHint([]);
     switch (it.type) {
       case 'pan':
         setPanning(false);
@@ -1488,7 +1923,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
 
       case 'move':
         setGuides([]);
-        if (it.moved) {
+        if (it.moved || it.ids.some((id) => !it.tx.has(id))) {
           recordTx(it.ids.length > 1 ? 'Move items' : 'Move', it.tx, it.ids);
         } else if (it.narrowTo) {
           select([it.narrowTo]);
@@ -1509,20 +1944,35 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         setMarquee(null);
         break;
 
+      case 'lasso':
+        setLasso(null);
+        break;
+
+      case 'laser':
+        client.setLaser(null);
+        break;
+
       case 'create': {
         setDraft(null);
-        const kind = it.tool as 'rect' | 'ellipse' | 'diamond' | 'sticky' | 'text';
+        const kind = it.tool as BoxKind;
         const dist = Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y);
+        if (kind === 'text') {
+          const under = hitTest(it.start);
+          if (Math.abs(screen.x - it.startScreen.x) >= TEXT_DRAG_PX) {
+            const box = rectFromPoints(it.start, world);
+            startText({ x: box.x, y: it.start.y }, under, Math.max(60, box.width));
+          } else if (under?.kind === 'text') beginEdit(under.id);
+          else startText(it.start, under);
+          if (!toolLockedRef.current) resetToSelect();
+          break;
+        }
         let box: Rect;
         if (dist < 4) {
           const d = DEFAULT_SIZE[kind]!;
-          box =
-            kind === 'text'
-              ? { x: world.x, y: world.y - d.h / 2, width: d.w, height: d.h }
-              : { x: world.x - d.w / 2, y: world.y - d.h / 2, width: d.w, height: d.h };
+          box = { x: world.x - d.w / 2, y: world.y - d.h / 2, width: d.w, height: d.h };
         } else {
-          box = dragBox(it.start, world, input.shift && kind !== 'text', input.alt);
-          box.width = Math.max(box.width, kind === 'text' ? 60 : 12);
+          box = dragBox(it.start, world, input.shift, input.alt);
+          box.width = Math.max(box.width, 12);
           box.height = Math.max(box.height, 12);
         }
         if (settingsRef.current.snap) {
@@ -1538,26 +1988,32 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
             ? { ...styleRef.current, fontFamily: 'hand' as const }
             : styleRef.current;
         const spec = specFor(kind, box, drawStyle);
-        if (kind === 'text')
-          spec.height = fitTextHeight(
-            {
-              width: spec.width ?? 200,
-              fontSize: spec.fontSize ?? 20,
-              fontFamily: spec.fontFamily ?? 'sans',
-            },
-            '',
-          );
+        if (kind === 'frame') {
+          const count = shapesRef.current.filter((s) => s.kind === 'frame').length;
+          Object.assign(spec, {
+            text: `Frame ${count + 1}`,
+            fill: 'transparent',
+            stroke: 'auto',
+            strokeWidth: 1.5,
+            strokeStyle: 'solid',
+            radius: 8,
+            fontFamily: 'sans',
+            fontSize: 14,
+            textAlign: 'left',
+          });
+        }
         const before = snapshotShapes(client.getShapes());
         const [created] = client.createShapes([spec]);
         if (!created) break;
+        // Frames sit behind their contents.
+        if (kind === 'frame') client.reorder([created.id], 'back');
         if (settingsRef.current.randomColors) {
-          const pair = pickRandomStyleColors(styleRef.current.fill);
-          const next = { ...styleRef.current, fill: pair.fill, stroke: pair.stroke };
+          const next = randomStyle(styleRef.current);
           styleRef.current = next;
           setStyle(next);
         }
         select([created.id]);
-        if (kind === 'text' || kind === 'sticky') {
+        if (kind === 'sticky') {
           pendingCreateRef.current = { id: created.id, before };
           beginEdit(created.id);
         } else {
@@ -1568,27 +2024,27 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       }
 
       case 'line': {
-        setDraft(null);
-        const end = it.end;
-        if (Math.hypot(end.x - it.start.x, end.y - it.start.y) * vpRef.current.zoom < 6) break;
-        const spec = specFor(
-          it.tool,
-          { x: 0, y: 0, width: 1, height: 1 },
-          styleRef.current,
-          boxFromWorldPoints([it.start, end]),
-        );
-        const before = snapshotShapes(client.getShapes());
-        const [created] = client.createShapes([spec]);
-        if (!created) break;
-        if (settingsRef.current.randomColors) {
-          const pair = pickRandomStyleColors(styleRef.current.fill);
-          const next = { ...styleRef.current, fill: pair.fill, stroke: pair.stroke };
-          styleRef.current = next;
-          setStyle(next);
+        const zoomNow = vpRef.current.zoom;
+        const path = pathRef.current;
+        if (path) {
+          const last = path.pts[path.pts.length - 1]!;
+          const point = input.shift ? snapAngle(last, world, 15) : world;
+          // Clicking the last point again (or double-clicking) finishes the path.
+          if (Math.hypot(point.x - last.x, point.y - last.y) * zoomNow < 8) finishPath(input.mod);
+          else {
+            path.pts.push(point);
+            previewPath(point, input.mod);
+          }
+          break;
         }
-        recordTx(`Add ${it.tool}`, before, [created.id]);
-        select([created.id]);
-        if (!toolLockedRef.current) resetToSelect();
+        const end = it.end;
+        if (Math.hypot(end.x - it.start.x, end.y - it.start.y) * zoomNow < 6) {
+          // A click without a drag starts placing points one by one.
+          pathRef.current = { tool: it.tool, pts: [it.start] };
+          break;
+        }
+        setDraft(null);
+        createLine(it.tool, [it.start, end], input.mod);
         break;
       }
 
@@ -1596,19 +2052,26 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         setDraft(null);
         const pts = simplifyPath(it.points, 0.6 / vpRef.current.zoom);
         const use = pts.length > 1 ? pts : [pts[0]!, { x: pts[0]!.x + 0.01, y: pts[0]!.y }];
-        const spec = specFor(
-          'draw',
-          { x: 0, y: 0, width: 1, height: 1 },
-          styleRef.current,
-          boxFromWorldPoints(use),
-        );
+        const found = it.magic ? recognizeShape(it.points) : null;
+        const unit = { x: 0, y: 0, width: 1, height: 1 };
+        const spec = !found
+          ? specFor('draw', unit, styleRef.current, boxFromWorldPoints(use))
+          : 'from' in found
+            ? specFor(
+                found.kind,
+                unit,
+                styleRef.current,
+                boxFromWorldPoints([found.from, found.to]),
+              )
+            : found.kind === 'triangle'
+              ? { ...specFor('shape', found.box, styleRef.current), src: 'triangle' }
+              : specFor(found.kind, found.box, styleRef.current);
         const before = snapshotShapes(client.getShapes());
         const [created] = client.createShapes([spec]);
         if (created) {
           recordTx('Draw', before, [created.id]);
           if (settingsRef.current.randomColors) {
-            const pair = pickRandomStyleColors(styleRef.current.fill);
-            const next = { ...styleRef.current, fill: pair.fill, stroke: pair.stroke };
+            const next = randomStyle(styleRef.current);
             styleRef.current = next;
             setStyle(next);
           }
@@ -1660,34 +2123,64 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       finishInteraction(it, { ...input, screen, world: screenToWorld(vpRef.current, screen) });
   };
 
+  /**
+   * Starts a new text exactly where the person clicked: the caret is vertically centred on the
+   * pointer. With `width`, the text wraps inside it; without, it grows as they type.
+   */
+  const startText = (at: Vec, under: CanvasShape | null, width?: number) => {
+    const cur = styleRef.current;
+    const drawStyle =
+      settingsRef.current.boardMode === 'sketch' && cur.fontFamily === 'sans'
+        ? { ...cur, fontFamily: 'hand' as const }
+        : cur;
+    const spec = specFor('text', { x: 0, y: 0, width: width ?? 24, height: 1 }, drawStyle);
+    const fontSize = spec.fontSize ?? 20;
+    const height = fitTextHeight(
+      { width: width ?? 200, fontSize, fontFamily: spec.fontFamily ?? 'sans' },
+      '',
+    );
+    Object.assign(spec, {
+      x: Math.round(at.x - TEXT_PADDING),
+      y: Math.round(at.y - height / 2),
+      height,
+      src: width ? '' : 'auto',
+    });
+    // Keep the text readable when it is placed on a filled shape.
+    const tinted = under && under.fill !== 'transparent' && spec.color === 'auto' ? under : null;
+    if (tinted) spec.color = resolveColors({ ...tinted, color: 'auto' }, false).text;
+    const before = snapshotShapes(client.getShapes());
+    const [created] = client.createShapes([spec]);
+    if (!created) return;
+    pendingCreateRef.current = {
+      id: created.id,
+      before,
+      host: tinted ? boxBounds(tinted) : undefined,
+    };
+    beginEdit(created.id);
+  };
+
   const onDoubleClick = (
     e: ReactPointerEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>,
   ) => {
-    if (!canEditRef.current || toolRef.current !== 'select') return;
+    // The double-click that finished a path must not also open a text editor.
+    if (toolRef.current !== 'select' || Date.now() - pathDoneRef.current < 500) return;
     const world = screenToWorld(vpRef.current, localPoint(e));
     const hit = hitTest(world);
-    if (hit) {
-      if (TEXTUAL_KINDS.has(hit.kind)) beginEdit(hit.id);
+    if (hit?.kind === 'embed') {
+      const info = parseEmbed(hit.src);
+      if (info?.frameUrl) setActiveEmbed(hit.id);
+      else if (info) window.open(info.url, '_blank', 'noopener,noreferrer');
       return;
     }
-    const before = snapshotShapes(client.getShapes());
-    const drawStyle =
-      settingsRef.current.boardMode === 'sketch' && styleRef.current.fontFamily === 'sans'
-        ? { ...styleRef.current, fontFamily: 'hand' as const }
-        : styleRef.current;
-    const spec = specFor(
-      'text',
-      { x: world.x, y: world.y - 20, width: 200, height: 40 },
-      drawStyle,
-    );
-    spec.height = fitTextHeight(
-      { width: 200, fontSize: spec.fontSize ?? 20, fontFamily: spec.fontFamily ?? 'sans' },
-      '',
-    );
-    const [created] = client.createShapes([spec]);
-    if (!created) return;
-    pendingCreateRef.current = { id: created.id, before };
-    beginEdit(created.id);
+    if (!canEditRef.current) return;
+    // Existing text, notes, frame names and labelled shapes are edited in place.
+    if (hit && TEXTUAL_KINDS.has(hit.kind)) {
+      if (hit.text || ['text', 'sticky', 'frame', 'arrow', 'line'].includes(hit.kind)) {
+        beginEdit(hit.id);
+        return;
+      }
+    }
+    startText(world, hit);
   };
 
   /* ------------------------------------------------------------------------------------------ */
@@ -1762,6 +2255,23 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           e.preventDefault();
           duplicateSelection();
           return;
+        case 'KeyC':
+          // Plain Ctrl/Cmd+C is handled by the copy event.
+          if (e.altKey) {
+            e.preventDefault();
+            copyStyle();
+          }
+          return;
+        case 'KeyV':
+          if (e.altKey) {
+            e.preventDefault();
+            if (copiedStyleRef.current) applyPatch(copiedStyleRef.current);
+          }
+          return;
+        case 'KeyG':
+          e.preventDefault();
+          setGroup(!e.shiftKey);
+          return;
         case 'KeyL':
           if (e.shiftKey) {
             e.preventDefault();
@@ -1800,15 +2310,15 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       }
     }
 
+    if (pathRef.current && (key === 'Escape' || key === 'Enter')) {
+      e.preventDefault();
+      finishPath();
+      return;
+    }
     if (key === 'Escape') {
+      setActiveEmbed(null);
       if (interactionRef.current) {
-        interactionRef.current = null;
-        setDraft(null);
-        setMarquee(null);
-        setGuides([]);
-        setErasing(new Set());
-        setInteracting(false);
-        setPanning(false);
+        cancelInteraction();
       } else if (selRef.current.length > 0) select([]);
       else if (toolRef.current !== 'select') setTool('select');
       return;
@@ -1850,6 +2360,21 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       fitSelection();
       return;
     }
+    if (e.shiftKey && !e.altKey && (k === 'h' || k === 'v') && selRef.current.length > 0) {
+      e.preventDefault();
+      flip(k === 'h' ? 'x' : 'y');
+      return;
+    }
+    if (e.shiftKey && !e.altKey && k === 'x') {
+      if (canEditRef.current) handleToolChange('magic');
+      return;
+    }
+    if (e.shiftKey && !e.altKey && k === 'b') {
+      const order: BoardMode[] = ['clean', 'sketch', 'chalkboard'];
+      const nextMode = order[(order.indexOf(settingsRef.current.boardMode) + 1) % order.length]!;
+      updateSettings({ boardMode: nextMode });
+      return;
+    }
     if (e.altKey || e.shiftKey) return;
     if (k === 'q') {
       if (canEditRef.current) setToolLocked((v) => !v);
@@ -1865,12 +2390,6 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     }
     if (k === 'c') {
       updateSettings({ randomColors: !settingsRef.current.randomColors });
-      return;
-    }
-    if (k === 'b') {
-      const order: BoardMode[] = ['clean', 'sketch', 'chalkboard'];
-      const nextMode = order[(order.indexOf(settingsRef.current.boardMode) + 1) % order.length]!;
-      updateSettings({ boardMode: nextMode });
       return;
     }
     const next = TOOL_BY_KEY.get(k);
@@ -1904,7 +2423,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     )
       return;
     e.preventDefault();
-    if (copySelection(e.clipboardData)) deleteSelection();
+    if (copySelection(e.clipboardData)) deleteSelection(true);
   };
   const onPaste = (e: ClipboardEvent) => {
     if (isTypingTarget(e.target) || modalOpen() || !canEditRef.current) return;
@@ -1918,6 +2437,13 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     if (specs) {
       e.preventDefault();
       pasteSpecs(specs);
+      return;
+    }
+    // A pasted video or design link becomes a live embed.
+    const embed = parseEmbed(e.clipboardData?.getData('text/plain') ?? '');
+    if (embed?.frameUrl) {
+      e.preventDefault();
+      insertEmbed(embed.url);
     }
   };
 
@@ -2005,8 +2531,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     settingsRef.current = next;
     setSettingsState(next);
     if (patch.randomColors) {
-      const pair = pickRandomStyleColors(styleRef.current.fill);
-      const nextStyle = { ...styleRef.current, fill: pair.fill, stroke: pair.stroke };
+      const nextStyle = randomStyle(styleRef.current);
       styleRef.current = nextStyle;
       setStyle(nextStyle);
     }
@@ -2071,6 +2596,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     () => () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       if (eraserTimerRef.current !== null) clearInterval(eraserTimerRef.current);
+      if (laserFrameRef.current !== null) cancelAnimationFrame(laserFrameRef.current);
       cancelAnim();
     },
     [cancelAnim],
@@ -2089,30 +2615,24 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
       openFilePicker();
       return;
     }
+    if (next === 'embed') {
+      setEmbedOpen(true);
+      return;
+    }
     setTool(next);
   }
 
-  const frame = useMemo(() => selectionFrame(selected, vp, canEdit), [selected, vp, canEdit]);
-  const selectionBounds = useMemo(() => boundsOf(selected), [selected]);
-  const anchor = useMemo<Rect | null>(() => {
-    if (!selectionBounds) return null;
-    const tl = worldToScreen(vp, { x: selectionBounds.x, y: selectionBounds.y });
-    return {
-      x: tl.x,
-      y: tl.y,
-      width: selectionBounds.width * vp.zoom,
-      height: selectionBounds.height * vp.zoom,
-    };
-  }, [selectionBounds, vp]);
+  // A highlight left from hovering must not outlive the tool.
+  useEffect(() => setBindHint([]), [tool]);
 
-  const editingShape = editingId ? (byId.get(editingId) ?? null) : null;
-  const showContext =
-    canEdit &&
-    selected.length > 0 &&
-    !interacting &&
-    !editingId &&
-    tool === 'select' &&
-    anchor !== null;
+  const frame = useMemo(() => selectionFrame(selected, vp, canEdit), [selected, vp, canEdit]);
+  const editing = editingId ? (byId.get(editingId) ?? null) : null;
+  const editingShape =
+    editing?.kind === 'text'
+      ? { ...editing, ...textBox(editing, editValue) }
+      : editing?.kind === 'arrow' || editing?.kind === 'line'
+        ? { ...editing, text: editValue }
+        : editing;
   // On phones the panel would cover the board, so it only opens on request there.
   const autoPanel = size.width >= 640;
   const propsVisible =
@@ -2123,7 +2643,8 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         CREATE_TOOLS.has(tool) ||
         tool === 'line' ||
         tool === 'arrow' ||
-        tool === 'draw'));
+        tool === 'draw' ||
+        tool === 'magic'));
   const gridStep = pickGridStep(vp.zoom, GRID_SIZE);
   const tile = gridStep * vp.zoom;
   const dotRadius = Math.min(1.7, Math.max(0.9, vp.zoom * 1.1));
@@ -2132,13 +2653,15 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
     ? 'grabbing'
     : spaceDown || tool === 'hand'
       ? 'grab'
-      : tool === 'select'
-        ? hoverCursor
-        : tool === 'eraser' && eraserCursor
-          ? 'none'
-          : tool === 'text'
-            ? 'text'
-            : 'crosshair';
+      : tool === 'laser'
+        ? LASER_CURSOR
+        : tool === 'select'
+          ? hoverCursor
+          : tool === 'eraser' && eraserCursor
+            ? 'none'
+            : tool === 'text'
+              ? 'text'
+              : 'crosshair';
 
   const statusMeta =
     status === 'synced'
@@ -2189,13 +2712,20 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           allLocked={selected.length > 0 && selected.every((s) => s.locked)}
           onCopy={() => copySelection()}
           onCut={() => {
-            if (copySelection()) deleteSelection();
+            if (copySelection()) deleteSelection(true);
           }}
           onPaste={() => void pasteFromMenu()}
           onDuplicate={duplicateSelection}
+          onGroup={() => setGroup(true)}
+          onUngroup={() => setGroup(false)}
+          onFlip={flip}
+          onCopyStyle={copyStyle}
+          onPasteStyle={() => {
+            if (copiedStyleRef.current) applyPatch(copiedStyleRef.current);
+          }}
           onReorder={reorder}
           onToggleLock={() => toggleLock()}
-          onDelete={deleteSelection}
+          onDelete={() => deleteSelection()}
           onSelectAll={selectAll}
           onFit={fitAll}
         >
@@ -2224,6 +2754,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
             onPointerLeave={() => {
               client.setPointer(null);
               setHoverId(null);
+              setBindHint([]);
               setEraserCursor(null);
             }}
             onDoubleClick={onDoubleClick}
@@ -2255,9 +2786,14 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
                 {draft ? <ShapeView shape={draft} /> : null}
               </g>
             </svg>
+            <EmbedLayer shapes={shapes} vp={vp} activeId={activeEmbed} />
             <Overlay
               vp={vp}
-              frame={tool === 'select' ? frame : null}
+              frame={
+                (tool === 'select' || tool === 'lasso') && editing?.kind !== 'text' ? frame : null
+              }
+              lasso={lasso}
+              bindHint={bindHint}
               shapes={shapes}
               hoverId={tool === 'select' ? highlightId : null}
               selectedIds={selectedIds}
@@ -2266,6 +2802,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
               editingId={editingId}
               guides={guides}
               eraserTrailPath={eraserTrailPath}
+              laserRef={laserRef}
               eraserCursor={tool === 'eraser' && !panning && !spaceDown ? eraserCursor : null}
             />
             {dropActive ? (
@@ -2306,8 +2843,37 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
             canEdit={canEdit}
             toolLocked={toolLocked}
             onToggleLock={() => setToolLocked((v) => !v)}
+            onGenerate={() => setDiagramOpen(true)}
           />
         )}
+
+        {tool === 'bucket' && canEdit ? (
+          <div
+            role="toolbar"
+            aria-label="Fill colour"
+            className="pointer-events-auto absolute inset-x-0 top-[4.25rem] z-30 mx-auto flex w-fit max-w-[18rem] flex-wrap justify-center gap-1.5 rounded-2xl bg-surface/95 p-2 shadow-float backdrop-blur max-sm:bottom-[10rem] max-sm:top-auto"
+          >
+            {FILL_SWATCHES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={c === 'transparent' ? 'No fill' : `Fill ${c}`}
+                aria-pressed={bucketColor === c}
+                onClick={() => setBucketColor(c)}
+                className={cn(
+                  'h-6 w-6 rounded-md border border-line',
+                  bucketColor === c && 'ring-2 ring-brand ring-offset-1',
+                )}
+                style={{
+                  background:
+                    c === 'transparent'
+                      ? 'linear-gradient(135deg, transparent 45%, #dc2626 45% 55%, transparent 55%)'
+                      : c,
+                }}
+              />
+            ))}
+          </div>
+        ) : null}
 
         <LeftRail
           tab={leftTab}
@@ -2348,26 +2914,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
             onDistribute={distribute}
             onReorder={reorder}
             onDuplicate={duplicateSelection}
-            onDelete={deleteSelection}
+            onDelete={() => deleteSelection()}
             onToggleLock={() => toggleLock()}
             onRandomizeColors={randomizeSelectionColors}
             onExport={handleExport}
             onShortcuts={() => setShortcutsOpen(true)}
             onClose={() => setPanelMode('closed')}
-          />
-        ) : null}
-
-        {showContext && anchor ? (
-          <ContextToolbar
-            shapes={selected}
-            anchor={anchor}
-            container={size}
-            onChange={applyPatch}
-            onReorder={reorder}
-            onDuplicate={duplicateSelection}
-            onToggleLock={() => toggleLock()}
-            onDelete={deleteSelection}
-            onEditText={() => selected[0] && beginEdit(selected[0].id)}
           />
         ) : null}
 
@@ -2386,12 +2938,12 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           onFitSelection={fitSelection}
         />
 
-        <div className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-sm:bottom-auto max-sm:top-3 max-sm:max-w-[calc(100%-5rem)] max-sm:overflow-x-auto">
+        <div className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-2xl bg-surface/95 p-1 shadow-float backdrop-blur max-sm:bottom-auto max-sm:top-3 max-sm:max-w-[calc(100%-5rem)] max-sm:flex-wrap max-sm:justify-end">
           <Menu>
             <MenuTrigger asChild>
               <IconButton
                 label="Board style"
-                shortcut="B"
+                shortcut="⇧B"
                 tooltipSide="top"
                 active={settings.boardMode !== 'clean'}
               >
@@ -2469,6 +3021,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
           </IconButton>
           <IconButton
             label="Keyboard shortcuts"
+            className="max-sm:hidden"
             shortcut="?"
             tooltipSide="top"
             onClick={() => setShortcutsOpen(true)}
@@ -2480,7 +3033,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         {uploading > 0 ? (
           <div
             role="status"
-            className="pointer-events-none absolute inset-x-0 bottom-16 z-40 mx-auto flex w-fit animate-slide-up items-center gap-2 rounded-full bg-surface px-3.5 py-2 text-xs font-medium shadow-float"
+            className="pointer-events-none absolute inset-x-0 bottom-16 max-sm:bottom-[10rem] z-40 mx-auto flex w-fit animate-slide-up items-center gap-2 rounded-full bg-surface px-3.5 py-2 text-xs font-medium shadow-float"
           >
             <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
             Uploading image…
@@ -2605,6 +3158,7 @@ export function CanvasWorkspace({ client, docId, role, user }: CanvasWorkspacePr
         </div>
       </TopBarActionsPortal>
 
+      <EmbedDialog open={embedOpen} onOpenChange={setEmbedOpen} onInsert={insertEmbed} />
       <DiagramDialog
         docId={docId}
         open={diagramOpen}

@@ -7,6 +7,17 @@ export const TEXT_PADDING = 10;
 let probe: HTMLDivElement | null = null;
 
 /** Height needed to lay out `text` at the given width, measured with a hidden DOM node. */
+export function measureTextWidth(
+  text: string,
+  fontSize: number,
+  fontFamily: CanvasFontFamily,
+): number {
+  if (typeof document === 'undefined') return Math.ceil(text.length * fontSize * 0.6);
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = `${fontFamily === 'sans' ? 500 : 400} ${fontSize}px ${FONT_STACKS[fontFamily]}`;
+  return Math.ceil(Math.max(...text.split('\n').map((line) => ctx.measureText(line).width)));
+}
+
 export function measureTextHeight(
   text: string,
   width: number,
@@ -25,6 +36,8 @@ export function measureTextHeight(
   probe.style.fontSize = `${fontSize}px`;
   probe.style.fontFamily = FONT_STACKS[fontFamily];
   probe.style.lineHeight = String(LINE_HEIGHT);
+  // Must match the rendered weight, or the last word wraps unexpectedly.
+  probe.style.fontWeight = fontFamily === 'sans' ? '500' : '400';
   // A trailing newline would collapse; the zero-width space keeps the last line's height.
   probe.textContent = `${text || ' '}\u200b`;
   return Math.ceil(probe.getBoundingClientRect().height);
