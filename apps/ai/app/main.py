@@ -96,7 +96,12 @@ def model_error(err: errors.APIError) -> HTTPException:
     return HTTPException(status_code=status, detail="The AI model request failed")
 
 
-@app.get("/healthz")
+@app.api_route("/", methods=["GET", "HEAD"])
+def root() -> dict[str, bool | str]:
+    return {"ok": True, "service": "collabdocs-ai", "health": "/healthz"}
+
+
+@app.api_route("/healthz", methods=["GET", "HEAD"])
 def healthz() -> dict[str, bool]:
     return {"ok": True}
 
