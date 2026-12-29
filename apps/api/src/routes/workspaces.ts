@@ -179,7 +179,7 @@ export function createWorkspacesRouter(
       await requireWorkspaceOwner(id, user.id);
 
       const targetUser = await db.user.findUnique({
-        where: { email: body.email },
+        where: { email: body.email.toLowerCase() },
         select: { id: true, email: true, name: true },
       });
 

@@ -582,7 +582,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       await requireDocRole(user.id, id, 'owner');
 
       const targetUser = await db.user.findUnique({
-        where: body.userId ? { id: body.userId } : { email: body.email! },
+        where: body.userId ? { id: body.userId } : { email: body.email!.toLowerCase() },
         select: { id: true, email: true, name: true },
       });
 
@@ -951,7 +951,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       if (config.GATEWAY_INTERNAL_URL) {
         const gwRes = await fetch(
-          `${config.GATEWAY_INTERNAL_URL}/internal/docs/${encodeURIComponent(id)}/restore`,
+          `${config.GATEWAY_INTERNAL_URL.replace(/\/+$/, '')}/internal/docs/${encodeURIComponent(id)}/restore`,
           {
             method: 'POST',
             headers: {
@@ -959,6 +959,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
               'x-internal-secret': config.WS_TICKET_SECRET,
             },
             body: JSON.stringify({ stateBase64, userId: user.id }),
+            signal: AbortSignal.timeout(30_000),
           },
         );
         if (!gwRes.ok) {
@@ -1043,7 +1044,9 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
 
       // Stop the model if the user closes the dialog.
       const abort = new AbortController();
-      res.on('close', () => abort.abort());
+      res.on('close', () => {
+        if (!res.writableEnded) abort.abort();
+      });
       const body = await requestRewrite(ai, req.body, abort.signal);
       res.status(200).set({
         'Content-Type': 'text/plain; charset=utf-8',

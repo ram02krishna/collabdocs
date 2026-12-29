@@ -380,26 +380,34 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
             return;
           }
 
-          msgChain = msgChain.then(async () => {
-            const allowed = await allowedOrPromise;
-            if (!allowed) {
-              conn.rateViolations = (conn.rateViolations ?? 0) + 1;
-              if (conn.rateViolations >= maxRateViolations && ws.readyState === ws.OPEN) {
-                logger.warn(
-                  { docId: conn.docId, userId: conn.userId },
-                  'Closing connection for exceeding per-user rate limit (4408)',
-                );
-                metrics.wsRateLimitClosesTotal.inc();
-                ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
+          msgChain = msgChain
+            .then(async () => {
+              const allowed = await allowedOrPromise;
+              if (!allowed) {
+                conn.rateViolations = (conn.rateViolations ?? 0) + 1;
+                if (conn.rateViolations >= maxRateViolations && ws.readyState === ws.OPEN) {
+                  logger.warn(
+                    { docId: conn.docId, userId: conn.userId },
+                    'Closing connection for exceeding per-user rate limit (4408)',
+                  );
+                  metrics.wsRateLimitClosesTotal.inc();
+                  ws.close(WS_CLOSE_CODE.RATE_LIMITED, 'User rate limit exceeded');
+                }
+                return;
               }
-              return;
-            }
-            processBytes(bytes);
-          });
+              processBytes(bytes);
+            })
+            .catch((err: unknown) => {
+              logger.warn(
+                { err, docId: conn.docId, userId: conn.userId },
+                'Failed to process WebSocket frame',
+              );
+            });
         };
 
         ws.off('message', onEarlyMessage);
         ws.off('close', onEarlyClose);
+        ws.off('error', onEarlyError);
 
         for (const frame of earlyFrames) {
           dispatchBinaryFrame(frame.data, frame.isBinary);

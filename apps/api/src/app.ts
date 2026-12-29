@@ -152,9 +152,15 @@ export function createApp(deps: CreateAppDeps): Application {
 
   app.get('/readyz', async (_req, res) => {
     try {
-      await pingDb();
-      if (pingRedis) {
-        await pingRedis();
+      const dbOk = await pingDb();
+      const redisOk = pingRedis ? await pingRedis() : true;
+      if (!dbOk || !redisOk) {
+        res.status(503).json({
+          ok: false,
+          postgres: dbOk ? 'up' : 'down',
+          ...(pingRedis ? { redis: redisOk ? 'up' : 'down' } : {}),
+        });
+        return;
       }
       res.status(200).json({ ok: true, postgres: 'up', ...(pingRedis ? { redis: 'up' } : {}) });
     } catch {

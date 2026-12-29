@@ -21,6 +21,8 @@ import {
 } from '../lib/otp.js';
 import type { RateLimiter } from '../lib/rateLimit.js';
 import {
+  ACCESS_COOKIE_NAME,
+  ACCESS_TTL_SECONDS,
   REFRESH_COOKIE_NAME,
   REFRESH_TTL_SECONDS,
   clearAuthCookies,
@@ -569,10 +571,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     validateBody(loginSchema),
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof loginSchema>;
-      enforceRateLimit(req.ip ?? 'unknown', body.email);
+      const normalizedEmail = body.email.toLowerCase();
+      enforceRateLimit(req.ip ?? 'unknown', normalizedEmail);
 
       const user = await db.user.findUnique({
-        where: { email: body.email },
+        where: { email: normalizedEmail },
         select: publicUserSelect,
       });
 
@@ -1091,12 +1094,12 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         config.JWT_ACCESS_SECRET,
       );
       const sameSite = config.COOKIE_SAME_SITE ?? 'lax';
-      res.cookie('access_token', accessToken, {
+      res.cookie(ACCESS_COOKIE_NAME, accessToken, {
         httpOnly: true,
         sameSite,
         secure: sameSite === 'none' ? true : config.NODE_ENV === 'production',
         path: '/',
-        maxAge: 15 * 60 * 1000,
+        maxAge: ACCESS_TTL_SECONDS * 1000,
       });
 
       res.status(200).json({ user: publicUser, accessToken });

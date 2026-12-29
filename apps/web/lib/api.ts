@@ -722,10 +722,14 @@ export async function streamRewrite(
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    text += value;
-    onText(text);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      text += value;
+      onText(text);
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
