@@ -85,7 +85,7 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-access-secret-change-me-at-least-32-chars}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret-change-me-at-least-32-chars}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:-dev-ws-ticket-secret-change-me-at-least-32-chars}
-      OTP_SECRET: ${OTP_SECRET:-}
+      OTP_SECRET: ${OTP_SECRET:-dev-otp-secret-change-me-at-least-16-chars}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-CollabDocs <onboarding@resend.dev>}
